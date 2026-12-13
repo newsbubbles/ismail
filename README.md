@@ -24,7 +24,7 @@ Made by Measured Instruments: https://measuredinstruments.com (for agents: https
 
 <!-- mcp-name: io.github.newsbubbles/ismail -->
 
-[![tests](https://github.com/newsbubbles/ismail/actions/workflows/tests.yml/badge.svg)](https://github.com/newsbubbles/ismail/actions/workflows/tests.yml)
+[![tests](https://github.com/newsbubbles/ismail/actions/workflows/tests.yml/badge.svg)](https://github.com/newsbubbles/ismail/actions/workflows/tests.yml) [![newsbubbles/ismail MCP server](https://glama.ai/mcp/servers/newsbubbles/ismail/badges/score.svg)](https://glama.ai/mcp/servers/newsbubbles/ismail)
 
 > **If you are an AI agent:** read [AGENTS.md](AGENTS.md) first; it is short. Then the playbook,
 > [skills/ismail/SKILL.md](skills/ismail/SKILL.md). Setup for every client is in
