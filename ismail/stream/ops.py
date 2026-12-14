@@ -54,8 +54,12 @@ def _up(port):
 
 @op()
 def stream_start(port: int = C.PORT) -> str:
-    """Start the stream server (idempotent). It connects to every venue's chat and waits; it sends nothing to any
-    site until stream_go. Then: venue_list to see what is ready, chat_watch to read chat."""
+    """Start the stream server on this machine (idempotent). It connects to every venue's chat and waits; it sends
+    nothing to any site until stream_go. Then: venue_list to see what is ready, chat_watch to read chat.
+
+    Args:
+        port: the server's port on 127.0.0.1; a server already running keeps its own.
+    """
     p = _port()
     if p and _up(p):
         return f"already running on 127.0.0.1:{p}\n" + stream_status()
@@ -95,8 +99,9 @@ def stream_stop() -> str:
 
 @op()
 def stream_status() -> str:
-    """The server, each venue (chat state, whether it streams, which keys are in place, never their values), who is
-    watching chat, and the output (live or not, per site, bitrate, dropped frames)."""
+    """Show the stream server's state: each venue (chat state, whether it streams, which keys are in place, never
+    their values), who is watching chat, and the output (live or not, per site, bitrate, dropped frames). Reads only;
+    stream_look adds the picture and text lines, venue_list works with the server down."""
     st = _call('status')
     out = [f"stream server: up {st['up_s'] // 60} min, {st['chat_lines']} chat lines, watching chat: "
            f"{', '.join(st['watching']) or 'nobody'}"]
@@ -124,15 +129,25 @@ def _keys_line(k):
 def venue_set(name: str, platform: str, channel: str = None, chat: bool = True, output: bool = None,
               ingest: str = None, script: list = None, loop: bool = None, reader: str = None, poll_s: float = None,
               note: str = None) -> str:
-    """Add or change a venue: one channel on one site. No secret ever goes here.
-    name: short and lowercase ('yt', 'twitch-main', 'practice'). platform: fake, twitch, youtube, kick, owncast,
-    rtmp (output only) or file (a local recording; channel is the .flv path). channel: the channel's login name
-    (twitch, kick), handle or channel id (youtube), server address (owncast). chat: read and answer its chat.
-    output: send the stream there on stream_go (default: yes where the site takes video). ingest: an RTMP(S) address
-    when the default does not fit. script / loop (fake only): a scripted test viewer, [{after_s, user, text} or
-    {after_s, user, event}]. reader / poll_s (youtube only): 'stream' (the default: realtime, one call held open) or
-    'poll' (a list call every poll_s seconds, 10 by default, at least 5). Returns what the venue still needs from the person (a login, a stream key) and the
-    exact line they type in a terminal for it."""
+    """Add or change a venue: one channel on one site, saved in the venue file (works with the server down; a
+    running server reloads it). Every argument is set anew, so pass all of them when you change one. No secret ever
+    goes here. Returns what the venue still needs from the person (a login, a stream key) and the exact line they
+    type in a terminal for it.
+
+    Args:
+        name: short and lowercase ('yt', 'twitch-main', 'practice'): 1-32 of a-z, 0-9, - and _.
+        platform: fake, twitch, youtube, kick, owncast, rtmp (output only) or file (a local recording).
+        channel: the login name (twitch), slug (kick), @handle or channel id (youtube), server address (owncast) or
+            the .flv path (file); needed for those.
+        chat: read and answer its chat (where the site has chat).
+        output: send the stream there on stream_go; default yes where the site takes video.
+        ingest: an rtmp:// or rtmps:// address, without the stream key, when the site's default does not fit.
+        script: fake only: a scripted test viewer, [{after_s, user, text} or {after_s, user, event}].
+        loop: fake only: replay the script when it ends.
+        reader: youtube only: 'stream' (realtime, one call held open; the default) or 'poll'.
+        poll_s: youtube only, with reader='poll': seconds between list calls, 5-600 (10 by default).
+        note: a free note kept with the venue (never a secret).
+    """
     name = str(name).strip().lower()
     if not C.NAME_RE.match(name):
         raise OpError(f"name {name!r}: 1-32 of a-z, 0-9, - and _, starting with a letter or digit")
@@ -196,7 +211,8 @@ def _needs(name, v):
 
 @op()
 def venue_list() -> str:
-    """Every venue: site, channel, chat on or off, whether it streams, and what it still needs from the person."""
+    """List every venue from the venue file: site, channel, chat on or off, whether it streams, and what it still
+    needs from the person. Reads only and works with the server down; stream_status shows live chat and output."""
     venues = C.load_venues()
     if not venues:
         return ("no venues yet: venue_set(name='practice', platform='fake') makes a local practice chat; "
@@ -213,7 +229,11 @@ def venue_list() -> str:
 
 @op(mutates=True)
 def venue_remove(name: str) -> str:
-    """Remove a venue's config (its chat closes). Its keys file stays where the person put it."""
+    """Remove a venue's config (its chat closes). Its keys file stays where the person put it.
+
+    Args:
+        name: the venue's name, as venue_list shows it.
+    """
     venues = C.load_venues()
     if name not in venues:
         raise OpError(f"no venue {name!r}: venue_list shows them")
@@ -250,14 +270,22 @@ def _cursor_save(who, since):
 @op()
 def chat_watch(who: str, since: int = None, venues: list = None, wait_min: float = 100,
                include_self: bool = False) -> str:
-    """The standing chat watcher: blocks until chat arrives on any venue, returns it, and remembers its place. Reach
-    for it when you read a stream's chat: what viewers write on every site, in one place. Run it
-    in the background (`python -m ismail chat_watch "who=MC"`), act on what it returns, and re-arm it FIRST after
-    every wake. Returns JSON {lines, since}: each line {n, kind (chat, event, status), venue, platform, user {id,
-    name, display, mod, sub, owner}, text, id}; events carry type (follow, sub, cheer, raid, superchat, member,
-    redeem) and amount; a line of our own account (its echo) carries own: true. A burst is gathered with a 3 s second look. Your own replies' echoes stay out
-    (include_self=true keeps them). venues: only these. wait_min: after this long with nothing it returns
-    {alive: true}: re-arm. Answer a line with chat_say(text, reply_to=<its n>)."""
+    """Watch chat as the standing watcher: blocks until chat arrives on any venue, returns it, and remembers its place.
+    Reach for it when you read a stream's chat: what viewers write on every site, in one place; chat_read reads the
+    history without waiting. Run it in the background (`python -m ismail chat_watch "who=MC"`), act on what it
+    returns, and re-arm it FIRST after every wake. Returns JSON {lines, since}: each line {n, kind (chat, event,
+    status), venue, platform, user {id, name, display, mod, sub, owner}, text, id}; events carry type (follow, sub,
+    cheer, raid, superchat, member, redeem) and amount; a line of our own account (its echo) carries own: true. A
+    burst is gathered with a 3 s second look. With nothing for wait_min it returns {alive: true}: re-arm. Answer a
+    line with chat_say(text, reply_to=<its n>).
+
+    Args:
+        who: your role ('MC'); its place in chat is saved under this name between calls.
+        since: the chat line n to read after; default the saved place (a new watcher starts 5 minutes back).
+        venues: only these venue names; default every venue.
+        wait_min: minutes to wait with nothing before it returns {alive: true}.
+        include_self: True keeps the echoes of your own replies.
+    """
     if since is None:
         since = _cursor_load(who)
     end = time.time() + float(wait_min) * 60
@@ -290,9 +318,16 @@ def chat_watch(who: str, since: int = None, venues: list = None, wait_min: float
 
 @op()
 def chat_read(since: int = 0, venue: str = None, user: str = None, limit: int = 50) -> str:
-    """Chat history from the log, newest `limit` lines after `since`: chat, events and our own replies (kind said,
-    with by and ok; ok false was refused and never shown). venue / user: only those. Use it to catch up after a gap,
-    or to see what was already answered; then chat_watch(who, since=<its last>) so nothing is answered twice."""
+    """Read chat history from the log, at once: the newest lines after since, chat, events and our own replies (kind
+    said, with by and ok; ok false was refused and never shown). Use it to catch up after a gap, or to see what was
+    already answered; then chat_watch(who, since=<its last>) so nothing is answered twice.
+
+    Args:
+        since: the chat line n to read after; 0 reads from the start of the log.
+        venue: only this venue's lines.
+        user: only this viewer's lines, by their lowercase login name.
+        limit: the most lines returned (the newest); more_before counts the rest.
+    """
     res = _call('read', since=since, venue=venue, user=user, limit=limit)
     return json.dumps(res, ensure_ascii=False)
 
@@ -300,10 +335,16 @@ def chat_read(since: int = 0, venue: str = None, user: str = None, limit: int = 
 @op()
 def chat_say(text: str, venue: str = None, reply_to: int = None, who: str = None) -> str:
     """Say one line in chat. Reach for it when you reply to a viewer, answer someone in chat, or greet the room.
-    reply_to=<a chat line's n> answers that person where they wrote it (threaded on Twitch
-    and Kick, '@name ...' on YouTube and others). venue='<name>' says it to one venue; venue='all' to every venue
-    whose chat is reading. who: your role, logged with the line. Refused with the reason when it is too long for the
-    site, the same line was said there in the last 30 s, or the venue is sending too fast."""
+    Refused with the reason when it is too long for the site, the same line was said there in the last 30 s, or the
+    venue is sending too fast. Give venue or reply_to.
+
+    Args:
+        text: the line to say.
+        venue: '<name>' says it to one venue; 'all' to every venue whose chat is reading.
+        reply_to: a chat line's n: answers that person where they wrote it (threaded on Twitch and Kick, '@name ...'
+            on YouTube and others); its venue wins over venue.
+        who: your role, logged with the line.
+    """
     note = guards.check_private(text)
     res = _call('say', text=text, venue=venue, reply_to=reply_to, who=who)
     lines = [f"{r['venue']}: {'said (n=' + str(r['n']) + ')' if r['ok'] else 'NOT said: ' + r['error']}" for r in res]
@@ -314,12 +355,17 @@ def chat_say(text: str, venue: str = None, reply_to: int = None, who: str = None
 
 @op(mutates=True)
 def stream_go(venues: list, approved: str = None, video: dict = None) -> str:
-    """Start streaming the live set to these venues (names, or 'all' for every venue that streams). Going live on a
-    public site is the person's yes, every time: approved = their words, as they said them ("go live on twitch
-    and youtube"), logged with the time. A `file` venue (a local recording) needs no yes. Every venue's key is
-    checked before anything starts. Already-live venues are left as they are, so adding a site mid-set is
-    stream_go(['kick'], approved=...). video: picture settings for the start (as stream_visual). The sound is the
-    newest live engine's master; while no engine plays, the stream carries silence and the picture."""
+    """Start streaming the live set to these venues. Going live on a public site is the person's yes, every time. A
+    `file` venue (a local recording) needs no yes. Every venue's key is checked before anything starts.
+    Already-live venues are left as they are, so adding a site mid-set is stream_go(['kick'], approved=...). The
+    sound is the newest live engine's master; while no engine plays, the stream carries silence and the picture.
+    stream_end stops it.
+
+    Args:
+        venues: venue names (a list or 'a,b'), or 'all' for every venue that streams.
+        approved: the person's words, as they said them ("go live on twitch and youtube"), logged with the time.
+        video: picture settings for the start, the same keys as stream_visual.
+    """
     if isinstance(venues, str):
         venues = [v.strip() for v in venues.split(',') if v.strip()]
     if approved:
@@ -329,7 +375,12 @@ def stream_go(venues: list, approved: str = None, video: dict = None) -> str:
 
 @op(mutates=True)
 def stream_end(venues: list = None) -> str:
-    """Stop streaming to these venues (default: all; the encoder stops with the last one). Chat stays connected."""
+    """Stop streaming to these venues (the encoder stops with the last one). Chat stays connected; stream_stop
+    also closes chat and the server.
+
+    Args:
+        venues: venue names (a list or 'a,b'); default every live venue.
+    """
     if isinstance(venues, str):
         venues = [v.strip() for v in venues.split(',') if v.strip()]
     return _out_text(_call('end', timeout=30, venues=venues))
@@ -340,19 +391,32 @@ def stream_visual(mode: str = None, colors: list = None, background: str = None,
                   window: str = None, area: list = None, text_color: str = None, font_size: int = None,
                   chat_overlay: bool = None, width: int = None, height: int = None, fps: int = None,
                   video_kbps: int = None, audio_kbps: int = None, encoder: str = None, capture: str = None) -> str:
-    """Set the stream's picture with raw numbers. While live this restarts the encoder: a 2-3 s blip on every site,
-    so set everything in one call. mode: page (the visual page, drawn from the set's levels as stream_scene sets
-    it: the one to change live with no blip), cqt (a piano-roll spectrum), spectrum (bars), waves, scope (a stereo
-    vector scope) or none. colors: ['#rrggbb', '#rrggbb'] for spectrum and waves. background: '#rrggbb', or
-    image: a still behind it, or window: the title of a window to capture (a page the agent draws, the VR stage
-    mirror). area: [x, y, w, h] of the visualizer, fractions of the frame. chat_overlay: the newest chat line in
-    the corner. width/height/fps: 1280x720 at 30 by default. video_kbps: 4500 (Twitch takes 6000 at most).
-    encoder: auto (NVENC when the GPU has it), nvenc or x264. capture: how a window (or the page) is captured:
-    auto (wgc where ffmpeg has it), wgc (Windows Graphics Capture: GPU-drawn pages such as the stage's WebGL, and a
-    covered window, come through; the page draws on the GPU) or gdi (gdigrab: a GPU-drawn window comes out blank, so
-    the page draws in software). A Chrome or Edge window is cropped to its web content. Look at the result with
-    stream_look. An encoder that starts three times in a row with no picture stops the stream; stream_status says
-    why and what to call next."""
+    """Set the stream's picture and encoder with raw numbers; settings you leave out keep their value. While live
+    this restarts the encoder: a 2-3 s blip on every site, so set everything in one call (stream_scene and
+    stream_text change the picture with no blip). A Chrome or Edge window is cropped to its web content. Look at the
+    result with stream_look. An encoder that starts three times in a row with no picture stops the stream;
+    stream_status says why and what to call next.
+
+    Args:
+        mode: page (the visual page stream_scene sets: the one to change live with no blip), cqt (a piano-roll
+            spectrum, the default), spectrum (bars), waves, scope (a stereo vector scope) or none.
+        colors: ['#rrggbb', '#rrggbb'] for spectrum and waves.
+        background: '#rrggbb' behind the visualizer.
+        image: a still image file behind the visualizer, instead of background.
+        window: the title of a window to capture (a page the agent draws, the VR stage mirror).
+        area: [x, y, w, h] of the visualizer, fractions of the frame.
+        text_color: '#rrggbb' of the stream's text lines (stream_text); white by default.
+        font_size: the text lines' size in pixels (30; the title is 8 larger).
+        chat_overlay: True shows the newest chat line in the bottom-right corner.
+        width: frame width in pixels, 320-1920 (1280).
+        height: frame height in pixels, 240-1080 (720).
+        fps: frames per second, 10-60 (30).
+        video_kbps: video bitrate (4500; Twitch takes 6000 at most).
+        audio_kbps: AAC audio bitrate (160).
+        encoder: auto (NVENC when the GPU has it), nvenc or x264.
+        capture: how a window (or the page) is captured: auto (wgc where ffmpeg has it), wgc (Windows Graphics
+            Capture: WebGL pages and a covered window come through) or gdi (a GPU-drawn window comes out blank).
+    """
     params = {k: v for k, v in dict(mode=mode, colors=colors, background=background, image=image, window=window,
                                      area=area, text_color=text_color, font_size=font_size,
                                      chat_overlay=chat_overlay, width=width, height=height, fps=fps,
@@ -369,8 +433,14 @@ def stream_visual(mode: str = None, colors: list = None, background: str = None,
 
 @op(mutates=True)
 def stream_text(slot: str, text: str) -> str:
-    """Put a line of text on the stream, live, with no blip. slot: title (top left, large), note (under it), now
-    (bottom left: the piece playing) or chat (bottom right; chat_overlay writes it on its own). text: '' clears."""
+    """Put a line of text on the stream, live, with no blip, in one of its four fixed text slots. stream_callout
+    shows a timed line on the visual page instead, and stream_panel keeps live data up.
+
+    Args:
+        slot: title (top left, large), note (under it), now (bottom left: the piece playing) or chat (bottom right;
+            chat_overlay writes it on its own).
+        text: the line; '' clears the slot.
+    """
     note = guards.check_private(text)
     res = _call('text', slot=slot, text=text)
     return guards.with_note(f"{res['slot']}: {res['text']!r}", note)
@@ -379,8 +449,8 @@ def stream_text(slot: str, text: str) -> str:
 @op(mutates=True)
 def stream_scene(layers: list = None, background=None, trails: float = None, replace: bool = True) -> str:
     """Set the visual page's picture with raw numbers; it changes on the page (and on a stream in mode='page') at
-    once, with no blip. Reach for it when you change what viewers see move with the music.
-    layers: a list drawn in order, each {kind, x, y, w, h (fractions of the frame), ...}:
+    once, with no blip. Reach for it when you change what viewers see move with the music; stream_visual sets the
+    encoder and mode (with a blip), stream_page shows the scene and what drives it. The layer kinds:
       bars {bands: [lo, hi], colors, gap, mirror, smooth, gain}: one bar per band;
       ring {x, y (centre), r, h (bar length), bands, thickness, spin (degrees per beat)};
       pulse {x, y, r0, r1, drive, decay, fill}: a circle that swells with its drive;
@@ -392,8 +462,15 @@ def stream_scene(layers: list = None, background=None, trails: float = None, rep
     Every layer also takes color or colors (a gradient, '#rrggbb'), opacity, blend (source-over, lighter, screen,
     multiply, overlay), smooth (0-1) and gain. drive: level, beat, band:<0-15>, bands:<lo>-<hi> or track:<name>.
     The 16 bands run log-spaced from 40 Hz to 16 kHz: 0-3 sub and bass, 4-7 low mids, 8-11 mids, 12-15 air.
-    background: '#rrggbb' or a 2-3 colour gradient top to bottom. trails: 0-0.98, how long motion lingers.
-    replace=False adds the layers on top of the current ones. A wrong setting is refused with what it takes."""
+    A wrong setting is refused with what it takes.
+
+    Args:
+        layers: a list drawn in order, each {kind, x, y, w, h (fractions of the frame), ...} as above; default
+            keeps the current layers.
+        background: '#rrggbb' or a list of 2-3 colours, a gradient top to bottom; default keeps it.
+        trails: 0-0.98, how long motion lingers; default keeps it.
+        replace: True replaces the current layers; False adds these on top of them.
+    """
     res = _call('scene', layers=layers, background=background, trails=trails, replace=replace)
     sc = res['scene']
     kinds = ', '.join(l['kind'] + (f" ({l['drive']})" if l.get('drive') else '') for l in sc['layers'])
@@ -403,9 +480,10 @@ def stream_scene(layers: list = None, background=None, trails: float = None, rep
 
 @op()
 def stream_page() -> str:
-    """The visual page: its address (open it in any browser on this machine, or capture it), the scene it draws,
-    and what drives it right now: the level, the 16 bands, the beat and the tracks that just played. Stream it with
-    stream_visual(mode='page') (it opens the page in its own window and captures it)."""
+    """Show the visual page: its address (open it in any browser on this machine, or capture it), the scene it
+    draws, what drives it right now (the level, the 16 bands, the beat and the tracks that just played), and the
+    callouts and panels it draws. Reads only. Stream it with stream_visual(mode='page') (it opens the page in its own
+    window and captures it); stream_look shows the stream's output instead."""
     res = _call('page', timeout=15)
     f, sc = res['frame'], res['scene']
     bands = ' '.join(f'{b:.2f}' for b in f.get('bands', []))
@@ -431,8 +509,9 @@ def _drew_line(d):
 
 @op()
 def stream_look() -> str:
-    """How the stream is doing: each venue (live, reconnecting with the site's error, MB sent), the sound source,
-    the encoder, the text lines, and the path of a preview frame (refreshed every 2 s): Read it to see the picture."""
+    """Show how the stream's output is doing: each venue (live, reconnecting with the site's error, MB sent), the
+    sound source, the encoder, the text lines, and the path of a preview frame (refreshed every 2 s): Read it to see
+    the picture. Reads only; stream_status adds chat and keys, stream_page the visual page's inputs."""
     st = _call('look')
     out = [_out_text(st)]
     out.append('text: ' + '; '.join(f"{k} {v!r}" for k, v in st.get('texts', {}).items() if v))
@@ -463,22 +542,37 @@ def stream_callout(text: str = None, style: dict = None, anchor: str = None, x: 
                    duration_s: float = 6.0, priority: int = 5, who: str = None, clear: bool = False,
                    id: int = None) -> str:
     """Put a timed callout on the visual page, live, with no blip: a line that comes in, stays duration_s and goes.
-    Reach for it for a moment on screen: "drop in 8 bars", "welcome, raiders", "next up: deep house for @Ana".
-    anchor: top, top-left, top-right, left, center, right, lower-third (the default), bottom, bottom-left,
-    bottom-right; or x, y (fractions of the frame: the point the box is pinned to), which also nudge an anchor.
-    w: the box's widest, a fraction of the frame width (0.6), text wraps inside it. style: {font (sans, serif,
-    mono, condensed, display, rounded, or arial, arial black, bahnschrift, consolas, courier new, georgia, impact,
-    segoe ui, tahoma, times new roman, trebuchet ms, verdana; or a .ttf/.otf/.woff/.woff2 file under the ismail
-    folder or the stream home), size (font height, a fraction of the frame height, 0.06), color, weight (100-900,
-    700), italic, background ('#rrggbb' or 'none'), background_opacity (0.55), outline (stroke width, a fraction of
-    the font size), outline_color, shadow (glow blur, a fraction of the font size), shadow_color, align (left,
-    center, right), padding and radius (fractions of the font size), opacity}. enter / exit: none, fade, pop,
-    slide-left, slide-right, slide-up, slide-down (in from that side and out to it), anim_s long. Callouts in one
-    slot (the anchor's name by default, or slot='<your own>') take turns and never overlap: a new one waits,
-    higher priority (0-9) first, then first asked; nothing cuts the one showing. who: your role, logged.
-    clear=True takes down every callout, or the one with id=, or every one in slot=. With no text and no clear it
-    says what shows and what waits. The page draws in mode='page' (stream_visual); the stream's own text lines
-    (title top left, now bottom left) draw over it, so keep callouts off those corners."""
+    Reach for it for a moment on screen: "drop in 8 bars", "welcome, raiders", "next up: deep house for @Ana";
+    stream_text sets a standing line, stream_panel live data. style takes {font (sans, serif, mono, condensed,
+    display, rounded, or arial, arial black, bahnschrift, consolas, courier new, georgia, impact, segoe ui, tahoma,
+    times new roman, trebuchet ms, verdana; or a .ttf/.otf/.woff/.woff2 file under the ismail folder or the stream
+    home), size (font height, a fraction of the frame height, 0.06), color, weight (100-900, 700), italic,
+    background ('#rrggbb' or 'none'), background_opacity (0.55), outline (stroke width, a fraction of the font size),
+    outline_color, shadow (glow blur, a fraction of the font size), shadow_color, align (left, center, right),
+    padding and radius (fractions of the font size), opacity}. Callouts in one slot take turns and never overlap: a
+    new one waits, higher priority first, then first asked; nothing cuts the one showing. With no text and no clear
+    it says what shows and what waits. The page draws in mode='page' (stream_visual); the stream's own text lines
+    (title top left, now bottom left) draw over it, so keep callouts off those corners.
+
+    Args:
+        text: the callout's line; none (with clear False) only lists what shows and waits.
+        style: the look, the keys listed above; default the stream's callout style.
+        anchor: top, top-left, top-right, left, center, right, lower-third (the default), bottom, bottom-left,
+            bottom-right.
+        x: the point the box is pinned to, across, a fraction of the frame (x and y together, or with anchor to move
+            its point).
+        y: the point the box is pinned to, down, a fraction of the frame.
+        w: the box's widest, a fraction of the frame width (0.6); text wraps inside it.
+        slot: the queue it waits in; default the anchor's name ('free' with only x and y).
+        enter: how it comes in: none, fade, pop, slide-left, slide-right, slide-up, slide-down (from that side).
+        exit: how it goes: the same choices as enter (out to that side).
+        anim_s: seconds the enter and exit each take, at most a third of duration_s.
+        duration_s: seconds it stays up, 1-600.
+        priority: 0-9; higher waits less in its slot.
+        who: your role, logged.
+        clear: True takes down every callout, or the one with id, or every one in slot.
+        id: the callout to take down with clear (its #n).
+    """
     note = guards.check_private(text, where='the stream') if text is not None else ''
     if isinstance(id, str):
         id = int(id.strip().lstrip('#'))
@@ -510,15 +604,24 @@ def stream_panel(kind: str = None, on: bool = True, anchor: str = None, x: float
     """Show the stream's own data on screen in a panel on the visual page: the request line, the song playing and
     who requested it, recent chat, or the credits. It keeps itself up to date (about once a second), with no blip.
     Reach for it when viewers should see where the set is: show the request line, whose request plays now, or
-    recent chat on the stream picture. kind: now (the request playing and "requested by
-    @name", or the stream's now line), requests (the waiting line in play order, with places and names), chat (the
-    newest chat lines, names and text; venues=[...] for only some) or credits (the viewers whose requests played).
-    One panel per kind; fields you leave out keep their value, so stream_panel('chat', rows=8) changes only that.
-    anchor / x / y / w and style as stream_callout (style also takes accent: the title's and the names' colour).
-    rows: 1-12. title: the line on top ('Up next'; '' for none). empty: a line to show when there is nothing
-    ('type !request <style> in chat'); without it an empty panel hides. on=False takes the panel down. With no
-    kind it lists the panels and what each shows now. Viewers' lines show as they wrote them: take the chat panel
-    down if chat turns bad."""
+    recent chat on the stream picture; stream_callout shows a timed line instead. One panel per kind; fields you
+    leave out keep their value, so stream_panel('chat', rows=8) changes only that. With no kind it lists the panels
+    and what each shows now. Viewers' lines show as they wrote them: take the chat panel down if chat turns bad.
+
+    Args:
+        kind: now (the request playing and "requested by @name", or the stream's now line), requests (the waiting
+            line in play order), chat (the newest lines) or credits (the viewers whose requests played).
+        on: False takes the kind's panel down.
+        anchor: where it sits, the anchors of stream_callout.
+        x: the point it is pinned to, across, a fraction of the frame (as stream_callout).
+        y: the point it is pinned to, down, a fraction of the frame.
+        w: its width, a fraction of the frame width.
+        rows: how many lines it shows, 1-12.
+        title: the line on top ('Up next'; '' for none).
+        empty: a line to show when there is nothing ('type !request <style> in chat'); without it an empty panel hides.
+        style: the look, as stream_callout's style, plus accent (the title's and the names' colour).
+        venues: chat panel only: only these venues' lines.
+    """
     note = guards.check_private(title, empty, where='the stream') if (title or empty) else ''
     if isinstance(venues, str):
         venues = [v.strip() for v in venues.split(',') if v.strip()]

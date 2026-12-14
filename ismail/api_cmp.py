@@ -14,8 +14,13 @@ STEMS = ('drums', 'bass', 'other', 'vocals')
 
 @op(mutates=True)
 def stem_map_set(project: str, mapping: dict) -> str:
-    """Declare which reference stem each of your tracks belongs to, e.g. {"kick": "drums", "riff": "other"}.
-    cmp_run(stems='tracks') builds your stems from these groups (no separation artefacts on your side)."""
+    """Set which reference stem each of your tracks belongs to, saved in the project and merged into the map it
+    already has. cmp_run(stems='tracks') builds your stems from these groups (no separation artefacts on your side);
+    tracks left out are ignored in stem compares.
+
+    Args:
+        mapping: {track: stem}, e.g. {"kick": "drums", "riff": "other"}; stem is drums, bass, other or vocals.
+    """
     P = _load(project)
     for t, s in mapping.items():
         P.track(t)
@@ -106,9 +111,16 @@ def render_stems(P, mode):
 
 @op()
 def analyze_structure(project: str, source: str = None, stems: bool = True) -> str:
-    """Macro view of a whole song: arrangement map (bands + stems, one char per bar), sections lettered by
-    similar material, repeats, loop length. source='ref' uses reference stems; 'render' uses your stem groups
-    (default: the reference if the project has one, else your render)."""
+    """Show the macro view of one whole song: arrangement map (bands + stems, one char per bar), sections lettered
+    by similar material, repeats, loop length. Reads one side only and changes nothing in the project (source='render'
+    with a stem map rewrites the stem group wavs in renders/groups/); cmp_arrangement sets your map against the
+    reference's from a stored comparison.
+
+    Args:
+        source: 'ref' (the reference and its stems), 'render' (your mix and stem groups) or any audio source (mix
+            only); default the reference if the project has one, else your render.
+        stems: True adds a row per stem; False reads the mix only.
+    """
     from . import features as FE, structure as ST
     P = _load(project)
     source = P.auto_source(source)
@@ -132,10 +144,22 @@ def analyze_structure(project: str, source: str = None, stems: bool = True) -> s
 def analyze_roll(project: str, source: str = 'ref:other', bars: list = None, low: str = 'C1', high: str = 'C8',
                  rel_db: float = 18.0, floor_db: float = -40.0, as_notes: bool = False, min_steps: int = 1,
                  max_bars: int = 4) -> str:
-    """Piano roll of any source from the same step features the comparisons score: one row per pitch, one char per
-    16th ('#' note starts, '=' sustains). low/high limit the pitch range (split bass / chords / lead that share a
-    stem); rel_db = how far under the step's loudest note still counts; floor_db = absolute floor. as_notes=True
-    returns a notes_write list (beats relative to the first bar) instead - write it, then cmp to verify."""
+    """Show a piano roll of one audio source from the same step features the comparisons score: one row per pitch,
+    one char per 16th ('#' note starts, '=' sustains). Reads only. Reach for it to see the notes in a recording;
+    notes_from_audio writes them into a track, cmp_zoom shows yours against the reference's.
+
+    Args:
+        source: audio to read: render, ref, ref:<stem>, track:<name>, sound:<name> or a file path.
+        bars: [a, b] inclusive song bars; default the first bar. At most max_bars (16 with as_notes).
+        low: lowest pitch kept, e.g. 'C1'. Use low/high to split bass / chords / lead that share a stem.
+        high: highest pitch kept, e.g. 'C8'.
+        rel_db: dB under the step's loudest note that still counts as a note.
+        floor_db: absolute floor in dB; quieter is never a note.
+        as_notes: True returns a notes_write list (beats relative to the first bar) instead: write it, then cmp to
+            verify.
+        min_steps: with as_notes, drop notes shorter than this many 16th steps.
+        max_bars: most bars one call shows as a roll; page with bars=[a, b].
+    """
     from . import features as FE
     from .notation import pitch_to_midi, midi_to_name, fmt_num
     P = _load(project)
@@ -234,13 +258,30 @@ def notes_from_audio_loop(project: str, track: str, source: str, bars: list, loo
                           low: str = 'C1', high: str = 'C8', min_presence: float = 0.6, rel_db: float = 15.0,
                           floor_db: float = -38.0, min_steps: int = 1, min_rel_db: float = 20.0,
                           write_bars: list = None, mode: str = 'replace', base_bars: list = None) -> str:
-    """Consensus transcription: average the step-note grid of `source` over every repetition of a loop_bars-long
-    cycle inside bars [a, b], keep only notes present in >= min_presence of the repetitions (artefacts, echoes and
-    leakage that don't repeat drop out), drop notes quieter than min_rel_db under the loudest, then tile the clean
-    cycle over write_bars (default = bars). Use for loop-based music; prefer it over notes_from_audio.
+    """Transcribe a repeating loop into one track by consensus: average the step-note grid of `source` over every
+    repetition of a loop_bars-long cycle inside `bars`, keep only notes present in enough repetitions (artefacts,
+    echoes and leakage that don't repeat drop out), then tile the clean cycle over write_bars. Writes the track.
+    Use for loop-based music; prefer it over notes_from_audio, which writes every bar as heard.
     Loop VARIANTS (the song alternates two versions of its loop): transcribe each variant from its own repetitions and
     pass base_bars = the whole span; notes the variant shares with the base consensus are written exactly as the
-    base has them (same length and velocity), so variants differ only where the reference differs."""
+    base has them (same length and velocity), so variants differ only where the reference differs.
+
+    Args:
+        track: the track to write into (it must exist).
+        source: audio to read: render, ref, ref:<stem>, track:<name>, sound:<name> or a file path.
+        bars: [a, b] inclusive song bars to take repetitions from; needs at least 2 full cycles.
+        loop_bars: length of one cycle in bars.
+        low: lowest pitch kept, e.g. 'C1'.
+        high: highest pitch kept, e.g. 'C8'.
+        min_presence: share of repetitions (0..1) a note must sound in to be kept.
+        rel_db: dB under the step's loudest note that still counts as a note.
+        floor_db: absolute floor in dB; quieter is never a note.
+        min_steps: drop notes shorter than this many 16th steps.
+        min_rel_db: drop kept notes more than this many dB under the loudest kept note.
+        write_bars: [a, b] song bars to tile the cycle over; default `bars`. A partial last cycle is written up to the end.
+        mode: 'replace' clears the written span first; 'add' merges with the notes there.
+        base_bars: [a, b] span of the base loop for a variant (see above); default none.
+    """
     from . import features as FE, api
     from .notation import pitch_to_midi, midi_to_name, fmt_num
     P = _load(project)
@@ -278,10 +319,24 @@ def notes_from_audio_loop(project: str, track: str, source: str, bars: list, loo
 def notes_from_audio(project: str, track: str, source: str, bars: list, low: str = 'C1', high: str = 'C8',
                      rel_db: float = 18.0, floor_db: float = -40.0, min_steps: int = 1, mode: str = 'replace',
                      transpose: int = 0, max_notes_per_step: int = 8) -> str:
-    """Transcribe a pitch range of an audio source into a track over bars [a, b] (any length), using the same step
-    features the comparisons score (so writing them raises note_f1 by construction). mode='replace' clears that
-    range of the track first. Use low/high to route registers of one stem to different tracks (bass / stabs /
-    lead). Check the result with notes_read(view='roll') and cmp_run."""
+    """Transcribe a pitch range of an audio source into one track, bar by bar as heard, using the same step features
+    the comparisons score (so writing them raises note_f1 by construction). Writes the track. For music built on a
+    repeating loop notes_from_audio_loop is cleaner; analyze_roll only shows the notes. Check the result with
+    notes_read(view='roll') and cmp_run.
+
+    Args:
+        track: the track to write into (it must exist).
+        source: audio to read: render, ref, ref:<stem>, track:<name>, sound:<name> or a file path.
+        bars: [a, b] inclusive song bars, any length.
+        low: lowest pitch kept, e.g. 'C1'. Use low/high to route registers of one stem to different tracks.
+        high: highest pitch kept, e.g. 'C8'.
+        rel_db: dB under the step's loudest note that still counts as a note.
+        floor_db: absolute floor in dB; quieter is never a note.
+        min_steps: drop notes shorter than this many 16th steps.
+        mode: 'replace' clears that range of the track first; 'add' merges.
+        transpose: semitones added to every note written.
+        max_notes_per_step: most notes kept starting on one step (the loudest win).
+    """
     import json as _json
     from . import api
     P = _load(project)
@@ -332,11 +387,18 @@ def _rep(P, cid, stem=None):
 
 @op()
 def cmp_run(project: str, label: str = '', stems: str = 'tracks', b: str = 'ref') -> str:
-    """Build and store a full comparison of your latest render (A) vs the reference (B): every stem (mix, drums,
-    bass, other, vocals), every bar, every 16th step. stems: 'tracks' (your stems from stem_map; needs a full
-    render(stems=True)), 'demucs' (separate your render with the reference's model: apples to apples, slower),
-    'none' (mix only). Returns the summary vs ceiling/floor baselines. Drill in with cmp_sections, cmp_bars,
-    cmp_worst, cmp_zoom, cmp_arrangement; cmp_list shows progress across runs."""
+    """Build and store a new comparison of your latest render (A) vs the reference (B): every stem (mix, drums,
+    bass, other, vocals), every bar, every 16th step. The only cmp_* op that measures; it writes a run under the
+    project's comparisons folder and returns its id and summary vs ceiling/floor baselines. Every other cmp_* op
+    reads a stored run: cmp_summary repeats this summary, cmp_sections / cmp_bars / cmp_worst / cmp_zoom /
+    cmp_arrangement drill in, cmp_list shows progress across runs. ear_pass runs this plus the drill-in in one call.
+
+    Args:
+        label: a short note stored with the run, shown by cmp_list.
+        stems: 'tracks' (your stems from stem_map_set; needs a full render(stems=True)), 'demucs' (separate your
+            render with the reference's model: apples to apples, slower) or 'none' (mix only).
+        b: the B side: 'ref' (the reference and its stems) or any other audio source (mix only).
+    """
     from . import cmp as C
     P = _load(project)
     a = render_stems(P, stems)
@@ -365,11 +427,18 @@ def ear_pass(project: str, top: int = 3, stem: str = 'mix', stems: str = None, c
     """Look before a draft goes out, in one call (ledger:M252): a full comparison of your latest render with the
     reference (cmp_run), its worst bars ranked as cmp_worst ranks them, and for each of the top ones the band that
     differs most (A-B dB, with the region_measure call that sizes it), the step-level zoom (cmp_zoom) and, with
-    crops=True, a sound_zoom crop of yours and one of the reference at that bar, to read side by side. stems: as
-    cmp_run (default 'tracks' when the project has a stem map and a full render(stems=True), else 'none': the mix
-    only). stem: whose bars to rank (mix, drums, bass, other, vocals). top: how many bars (at most 6). This is the
-    comparison the render reply asks for. Reach for it before each draft goes to the person, and when a note names
-    a quality (muddy, too loud, fake) you cannot place by ear."""
+    crops=True, a sound_zoom crop of yours and one of the reference at that bar, to read side by side. Stores a
+    new comparison and writes the crop PNGs into it. This is the comparison the render reply asks for. Reach for it
+    before each draft goes to the person, and when a note names a quality (muddy, too loud, fake) you cannot place
+    by ear; cmp_run alone stores the comparison without the drill-in.
+
+    Args:
+        top: how many of the worst bars to look at, 1 to 6.
+        stem: whose bars to rank: mix, drums, bass, other or vocals.
+        stems: as cmp_run; default 'tracks' when the project has a stem map and a full render(stems=True), else
+            'none' (the mix only).
+        crops: True also writes a sound_zoom PNG of yours and of the reference at each bar.
+    """
     from . import cmp as C
     from . import features as FE
     from . import replies
@@ -432,7 +501,13 @@ def ear_pass(project: str, top: int = 3, stem: str = 'mix', stems: str = None, c
 
 @op()
 def cmp_summary(project: str, id: str = None) -> str:
-    """Summary of a stored comparison (default latest): per-stem metrics vs ceiling/floor baselines."""
+    """Show the whole-song summary of a stored comparison, the same text cmp_run returned: per stem, each metric
+    against its ceiling and floor baselines, a closeness score, biases and clutter warnings. Reads only. Reach for
+    it to reread a run or an older one; cmp_sections, cmp_bars, cmp_worst and cmp_zoom say where a stem is off.
+
+    Args:
+        id: a stored comparison's id (cmp_list lists them); default the latest.
+    """
     from . import cmp as C
     rep, d, cid = _rep(_load(project), id)
     return f"comparison id {cid}\n" + C.view_summary(rep)
@@ -440,7 +515,15 @@ def cmp_summary(project: str, id: str = None) -> str:
 
 @op()
 def cmp_sections(project: str, stem: str = 'mix', id: str = None) -> str:
-    """Metrics per reference section for one stem."""
+    """Show one stem's comparison metrics per section of the reference (intro, drop, ...), one row each, with your
+    level against the reference's. Reach for it when cmp_summary says a stem is off and you want to know which
+    section; cmp_bars narrows that to single bars, cmp_worst ranks the worst bars, cmp_zoom shows the 16th steps of a
+    bar. Reads a stored comparison (cmp_run makes one) and changes nothing.
+
+    Args:
+        stem: the stem to show: 'mix', or a stem the comparison holds (drums, bass, other, vocals).
+        id: a stored comparison's id (cmp_list lists them); default the latest.
+    """
     from . import cmp as C
     rep, _, _ = _rep(_load(project), id, stem)
     return C.view_sections(rep, stem)
@@ -448,7 +531,16 @@ def cmp_sections(project: str, stem: str = 'mix', id: str = None) -> str:
 
 @op()
 def cmp_bars(project: str, stem: str = 'mix', bars: list = None, id: str = None) -> str:
-    """Per-bar metrics for one stem, 32 bars per page (bars=[a, b])."""
+    """Show one stem's comparison metrics bar by bar, one row per bar, at most 32 bars a page: your level and the
+    reference's, A-B dB per band, note / pitch-class / attack F1 and note counts (pitched stems), hit F1 per drum
+    lane (drum stems), shape. Reads a stored comparison. Reach for it to read a run of consecutive bars; cmp_worst
+    picks the worst bars for you, cmp_sections averages per section, cmp_zoom goes inside a bar.
+
+    Args:
+        stem: the stem to show: 'mix', or a stem the comparison holds (drums, bass, other, vocals).
+        bars: [a, b] inclusive bars; default the first 32. A span longer than 32 bars is cut to 32.
+        id: a stored comparison's id (cmp_list lists them); default the latest.
+    """
     from . import cmp as C
     rep, _, _ = _rep(_load(project), id, stem)
     return C.view_bars(rep, stem, bars)
@@ -456,8 +548,17 @@ def cmp_bars(project: str, stem: str = 'mix', bars: list = None, id: str = None)
 
 @op()
 def cmp_worst(project: str, stem: str = 'mix', metric: str = None, n: int = 10, id: str = None) -> str:
-    """The n worst bars of a stem, overall or by one metric (note_f1 pc_f1 attack_f1 hit_low hit_snare hit_hat
-    shape dlevel)."""
+    """Find the n worst bars of one stem in a stored comparison and show their cmp_bars rows, in bar order. Only
+    bars where either side sounds count. Reach for it when you want the bars to fix first without reading every
+    bar; cmp_bars shows a span you pick, cmp_zoom shows the steps of one of them.
+
+    Args:
+        stem: the stem to rank: 'mix', or a stem the comparison holds (drums, bass, other, vocals).
+        metric: rank by one metric: note_f1 pc_f1 attack_f1 hit_low hit_snare hit_hat shape (lowest first) or
+            dlevel (largest level gap first); default a combined score of level, band, note, attack and hit errors.
+        n: how many bars.
+        id: a stored comparison's id (cmp_list lists them); default the latest.
+    """
     from . import cmp as C
     rep, _, _ = _rep(_load(project), id, stem)
     return C.view_worst(rep, stem, metric, n)
@@ -465,8 +566,19 @@ def cmp_worst(project: str, stem: str = 'mix', metric: str = None, n: int = 10, 
 
 @op()
 def cmp_zoom(project: str, bar: int, stem: str = 'mix', bars: int = 1, layers: list = None, id: str = None) -> str:
-    """Step-level A vs B for bar..bar+bars-1: level digits, drum-lane hits, one row per pitch (b both, r reference
-    only = you miss it, y yours only = extra, UPPERCASE = the note starts). layers: level bands hits notes."""
+    """Show one to four bars of a stored comparison step by step (one char per 16th), yours (A) against the
+    reference (B): level digits (9 = the louder side's peak, 4 dB per digit), drum-lane hits, one row per pitch
+    (b both, r reference only = you miss it, y yours only = extra, UPPERCASE = the note starts). The finest cmp_*
+    view: reach for it once cmp_worst or cmp_bars has named a bar, to see which notes or hits differ.
+
+    Args:
+        bar: the first song bar to show.
+        stem: the stem to show: 'mix', or a stem the comparison holds (drums, bass, other, vocals).
+        bars: how many bars from `bar`, 1 to 4.
+        layers: any of 'level', 'bands', 'hits', 'notes'; default level, hits and notes. Hits show on drum stems,
+            notes on pitched stems.
+        id: a stored comparison's id (cmp_list lists them); default the latest.
+    """
     from . import cmp as C
     P = _load(project)
     rep, d, _ = _rep(P, id, stem)
@@ -478,7 +590,13 @@ def cmp_zoom(project: str, bar: int, stem: str = 'mix', bars: int = 1, layers: l
 
 @op()
 def cmp_arrangement(project: str, id: str = None) -> str:
-    """Arrangement maps, yours vs reference, per stem (one char per bar): the macro structure at a glance."""
+    """Show the arrangement maps of a stored comparison, yours above the reference's, per stem, one char per bar
+    across the whole song (9 = loudest, 4 dB per step): which parts play where. Reads only. Reach for it to check
+    entries, drops and breaks line up; analyze_structure reads one side and letters its sections.
+
+    Args:
+        id: a stored comparison's id (cmp_list lists them); default the latest.
+    """
     from . import cmp as C
     P = _load(project)
     rep, d, _ = _rep(P, id)
@@ -487,7 +605,8 @@ def cmp_arrangement(project: str, id: str = None) -> str:
 
 @op()
 def cmp_list(project: str) -> str:
-    """All stored comparisons with closeness per stem, oldest first: progress over time."""
+    """List every stored comparison of the project, oldest first, with its label and closeness per stem: progress
+    over time. Reads only. The ids it shows are what the other cmp_* ops take as id."""
     from . import cmp as C
     P = _load(project)
     root = os.path.join(P.root, 'comparisons')

@@ -51,20 +51,36 @@ def melody_consensus(project: str, source: str, reps: list, phrase_bars: int, st
                      low: str = 'C3', high: str = 'C7', track: str = None, write_at: list = None,
                      mode: str = 'replace', held_pct: float = 10.0, rest_db: float = -20.0, onset_db: float = 2.5,
                      short_db: float = -15.0, legato_steps: int = 1) -> str:
-    """The lead line of a phrase that repeats, when its stem also carries a backing part (a pad, a chord, a second
-    voice): analyze_melody warns of a second part within 6 dB, notes_from_audio_loop doubles the lead at the octave.
-    reps = the bar where each repetition of the phrase starts ([17, 25, 49, 57]); phrase_bars = its length. Every
-    candidate pitch in [low, high] scores its first five harmonics on a constant-Q spectrum (an octave below the lead
-    scores less than the lead), the scores are averaged over the repetitions, and each step takes the best pitch.
-    Before scoring, what sounds through nearly all of the phrase comes off: each bin loses its held_pct percentile
-    over the phrase's steps, so a held pad or chord stops winning (a lead holding one pitch through more than
-    100 - held_pct percent of the phrase would go with it: pass held_pct=None). A new note starts where the pitch changes or where the start of a step is onset_db louder than the step before.
-    Steps rest_db or more under the loudest are rests; one-step notes quieter than short_db drop (None keeps them);
-    gaps of up to legato_steps close up (0 keeps them). Returns notes_write rows with beats from the phrase's first
-    bar, then a summary: notes per bar, confidence (how many repetitions picked the same pitch on their own, and
-    the margin over the runner-up) and the notes where the octave choice was close. track= writes the phrase into
-    that track at every bar of write_at (default: reps) with notes_write(mode=mode). Repetitions that differ
-    (variants, fills) pull the average apart: pass only the bars where the phrase really repeats."""
+    """Transcribe the lead line of a phrase that repeats, when its stem also carries a backing part (a pad, a chord,
+    a second voice). Reads only, unless track is given (then it writes the notes into that track). Reach for it when
+    analyze_melody warns of a second part within 6 dB, or notes_from_audio_loop doubles the lead at the octave.
+    Every candidate pitch in [low, high] scores its first five harmonics on a constant-Q spectrum (an octave below
+    the lead scores less than the lead), the scores are averaged over the repetitions, and each step takes the best
+    pitch. Before scoring, what sounds through nearly all of the phrase comes off, so a held pad or chord stops
+    winning. A new note starts where the pitch changes or where the start of a step is onset_db louder than the step
+    before. Returns notes_write rows with beats from the phrase's first bar, then a summary: notes per bar,
+    confidence (how many repetitions picked the same pitch on their own, and the margin over the runner-up) and the
+    notes where the octave choice was close. Repetitions that differ (variants, fills) pull the average apart: pass
+    only the bars where the phrase really repeats.
+
+    Args:
+        source: audio to read: render, ref, ref:<stem>, track:<name>, sound:<name> or a file path.
+        reps: the bar where each repetition of the phrase starts, e.g. [17, 25, 49, 57].
+        phrase_bars: the phrase's length in bars.
+        steps_per_beat: the grid the pitch is read on (default 4: 16ths).
+        low: the lowest pitch considered (default 'C3'; C2 at the lowest).
+        high: the highest pitch considered (default 'C7').
+        track: a track to write the phrase into with notes_write; default none (only returns the rows).
+        write_at: the bars where the phrase is written into track; default reps.
+        mode: notes_write's mode for those writes (default 'replace').
+        held_pct: each bin loses this percentile over the phrase's steps (default 10); a lead holding one pitch
+            through more than 100 - held_pct percent of the phrase would go too: pass None.
+        rest_db: steps this many dB or more under the loudest are rests (default -20).
+        onset_db: dB a step's start must be over the step before to start a new note on the same pitch (default
+            2.5).
+        short_db: one-step notes quieter than this (dB under the loudest) drop (default -15); None keeps them.
+        legato_steps: gaps of up to this many steps close up (default 1); 0 keeps them.
+    """
     import librosa
     from . import analysis as A, api
     from .notation import pitch_to_midi, midi_to_name, fmt_num, NotationError

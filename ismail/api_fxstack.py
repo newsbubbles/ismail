@@ -195,11 +195,17 @@ def chain_costs(chains):
 
 @op()
 def fx_stack_save(name: str, chain, notes: str = '', project: str = None, measure_cost: bool = True) -> str:
-    """Save an effect chain under a name, so any set or song can use it: live_track(fx='stack:<name>'), or
-    fx_stack_load for the chain itself. chain: a list of effect dicts (fx_help). notes: what it is for and what the
-    person said about it ("dirty P-bass: 'it's dirty'"). project=<song folder> keeps it in that song
-    (<song>/fx_stacks); without it, in the library for every song. A 10 s test then measures how fast it runs on
-    this machine (measure_cost=False skips it); live_track and live_load name a chain that may not keep up."""
+    """Save an effect chain under a name (writes one stack file, overwriting a stack of that name), so any set or
+    song can use it: live_track(fx='stack:<name>'), or fx_stack_load for the chain itself. A 10 s test then measures
+    how fast it runs on this machine; live_track and live_load name a chain that may not keep up.
+
+    Args:
+        name: the stack's name: lowercase letters, digits, - and _ (e.g. 'dirty_pbass').
+        chain: a non-empty list of effect dicts (fx_help), or that list as JSON text.
+        notes: what it is for and what the person said about it ("dirty P-bass: 'it's dirty'").
+        project: a song to keep it in (<song>/fx_stacks); default the library, for every song.
+        measure_cost: False skips the 10 s cost test.
+    """
     if not NAME.match(name or ''):
         raise OpError("name: lowercase letters, digits, - and _ (e.g. 'dirty_pbass')")
     chain = _check_chain(chain)
@@ -218,8 +224,13 @@ def fx_stack_save(name: str, chain, notes: str = '', project: str = None, measur
 
 @op()
 def fx_stack_load(name: str, project: str = None) -> str:
-    """A saved effect stack: its chain (JSON, ready for live_track fx= or fx_add one by one), its notes, and what
-    it costs on this machine. project: look in that song's stacks first."""
+    """Show one saved effect stack: its chain (JSON, ready for live_track fx= or fx_add one by one), its notes, and
+    what it costs on this machine. Reads only; fx_stack_list shows every stack in one line each.
+
+    Args:
+        name: the stack's name (fx_stack_list lists them).
+        project: a song whose stacks are searched first, then the library, then the built-in ones.
+    """
     where, s = find(name, project)
     return '\n'.join([f"{name} ({where}){': ' + s['notes'] if s.get('notes') else ''}",
                       cost_text(name, cost_here(name)),
@@ -228,8 +239,12 @@ def fx_stack_load(name: str, project: str = None) -> str:
 
 @op()
 def fx_stack_list(project: str = None) -> str:
-    """Every saved effect stack (built-in, library, and the song's when project is given), with its notes and its
-    cost on this machine."""
+    """List every saved effect stack (built-in, library, and the song's), one line each with its effects, notes and
+    cost on this machine. Reads only; fx_stack_load gives one stack's full chain.
+
+    Args:
+        project: a song whose own stacks are listed too; default built-in and library only.
+    """
     st = all_stacks(project)
     if not st:
         return "no effect stacks yet: fx_stack_save(name, chain, notes) saves one"
@@ -244,7 +259,12 @@ def fx_stack_list(project: str = None) -> str:
 
 @op()
 def fx_stack_measure(name: str = None, project: str = None) -> str:
-    """Measure a stack's cost on this machine again (10 s through the chain the way the live engine runs it), or
-    every stack with name=None: after a machine change, or when a set runs behind."""
+    """Measure a stack's cost on this machine again (10 s through the chain the way the live engine runs it) and
+    store it in the library's costs.json: after a machine change, or when a set runs behind.
+
+    Args:
+        name: the stack to measure; default every stack (fx_stack_list lists them).
+        project: a song whose stacks are searched first (and, with name=None, measured too).
+    """
     names = [name] if name else sorted(all_stacks(project))
     return '\n'.join(cost_text(n, _record_cost(n, measure(find(n, project)[1]['chain']))) for n in names)

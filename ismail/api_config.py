@@ -63,13 +63,17 @@ def _detail(s):
 
 @op()
 def config_get(key: str = None, group: str = None) -> str:
-    """ismail's settings: where songs live, the ffmpeg, Blender and browser programs, the live master's levels, the
-    phone, stage and listening folders, the MCP server's tool list. No arguments: every setting, one line each, by
-    group. key ('songs', 'ffmpeg', 'live.trim_db'): that one in full: its value, where the value comes from (the
-    settings file, its old environment variable, or the default), what it takes, and whether a change applies at once
-    or after a restart. group ('paths', 'tools', 'live', ...): that group in full. Reach for it when you need to know
-    where songs are saved, which ffmpeg or Blender ismail uses, or why a folder is where it is. config_set changes
-    one, config_unset returns one to its default."""
+    """Show ismail's global settings: where songs live, the ffmpeg, Blender and browser programs, the live master's
+    levels, the phone, stage and listening folders, the MCP server's tool list. Reads only. With no arguments: every
+    setting, one line each, by group. In full, a setting shows its value, where the value comes from (the settings
+    file, its old environment variable, or the default), what it takes, and whether a change applies at once or
+    after a restart. Reach for it when you need to know where songs are saved, which ffmpeg or Blender ismail uses,
+    or why a folder is where it is. config_set changes one, config_unset returns one to its default.
+
+    Args:
+        key: one setting to show in full ('songs', 'ffmpeg', 'live.trim_db').
+        group: one group to show in full ('paths', 'tools', 'live', ...); a large group shows one line each.
+    """
     data, err = S.load()
     head = [f"settings file: {_file()}" + ('' if os.path.exists(S.path()) else ' (none yet: every value is a default '
                                                                              'or an old variable)')]
@@ -109,9 +113,13 @@ def config_set(key: str, value) -> str:
     range, true or false, a list) and written to the settings file (~/.ismail/config.json). The reply says the old
     and new value, whether it applies at once or after a restart, and when an old environment variable still wins.
     Reach for it when the person wants their songs in another folder, ismail pointed at an ffmpeg, Blender or
-    browser it did not find, or the live master's trim or cap changed for every set. key: as config_get lists them
-    ('songs', 'ffmpeg', 'live.trim_db'). value: the new value ('D:/music', -3, true, ['dj', 'mc']). config_get(key)
-    reads it back; config_unset(key) returns it to the default."""
+    browser it did not find, or the live master's trim or cap changed for every set. config_get(key) reads it back;
+    config_unset(key) returns it to the default.
+
+    Args:
+        key: the setting, as config_get lists them ('songs', 'ffmpeg', 'live.trim_db').
+        value: the new value, of the setting's type ('D:/music', -3, true, ['dj', 'mc']).
+    """
     try:
         s = S.setting(key)
     except KeyError as e:
@@ -150,8 +158,13 @@ def _example(s):
 
 @op(mutates=True)
 def config_unset(key: str) -> str:
-    """Return one of ismail's settings to its default: its line leaves the settings file. The reply says the value
-    now in use and when it applies. config_get(key) reads it back."""
+    """Return one of ismail's global settings to its default: its line leaves the settings file. The reply says the
+    value now in use and when it applies (an old environment variable, when set, still wins). config_get(key) reads
+    it back; config_set writes a new value instead.
+
+    Args:
+        key: the setting, as config_get lists them ('songs', 'ffmpeg', 'live.trim_db').
+    """
     try:
         s = S.setting(key)
     except KeyError as e:

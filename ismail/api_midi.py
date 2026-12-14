@@ -28,33 +28,39 @@ def midi_write(project: str, out: str = None, tracks: list = None, bars: list = 
                lanes: dict = None, mpe=None, programs: dict = None) -> str:
     """Write the song's notes to a Standard MIDI File (type 1) that Ableton, FL Studio, Logic, Reaper, MuseScore
     and any hardware sequencer open: one MIDI track per ismail track that has notes (named after it), the tempo,
-    the meter, and markers. tracks: names to include (default every track with notes, muted ones too). bars:
-    [a, b] writes only notes that start in those bars, moved so bar a is the file's bar 1 (default the whole song,
-    bar 1 at the start). markers: {name: bar}, e.g. {'drop': 17}, shown as locators in the DAW. Nudged notes
-    (@offset, a track's offset_ms) land where they sound, to the nearest tick (about 0.5 ms at 120 BPM). Kits go
-    on channel 10 with ismail's own pad pitches (the reply lists which pitch is which pad); other tracks get
-    channels 1 to 16 in order. The file carries notes, not sounds: in the DAW, put an instrument on each track.
-    out: the file (default <project>/exports/<project name>.mid).
+    the meter, and markers. Writes one file; the song is not changed. Nudged notes (@offset, a track's offset_ms)
+    land where they sound, to the nearest tick (about 0.5 ms at 120 BPM). Kits go on channel 10 with ismail's own
+    pad pitches (the reply lists which pitch is which pad); other tracks get channels 1 to 16 in order. The file
+    carries notes, not sounds: in the DAW, put an instrument on each track.
     A track's expression lanes (automation inst.lane.<name>) go out as MIDI on its channel: bend as pitch bend
     (+-2 semitones, said in the file with RPN 0), vib as cc:1 (mod wheel, 0..50 cents), level as cc:11 (expression,
-    -40..0 dB, 127 the fader), breath as cc:2 (0..1). lanes: overrides as data, {lane: {'midi': 'bend' | 'pressure'
-    | 'cc:<n>', 'range': [lo, hi]}} (the lane's values at the message's ends; a bend range is [-r, r] or r), or
-    {lane: None} to leave one out; e.g. {'bend': {'range': 12}, 'mute': {'midi': 'cc:20', 'range': [0, 1]}}. The
-    reply names lanes with no message and values clamped to a range. mpe: the tracks written as MPE, for an MPE
-    synth: each note on its own member channel with the track's lanes over its own span (bend +-48, level as
-    per-note channel pressure), after the MPE configuration (RPN 6). True or 'lower' (every melodic track in the
-    lower zone: channel 1 the master, members 2 to 16), 'upper' (the upper zone: channel 16 the master, members 15
-    down to 1), a list of track names (the lower zone), or {track: 'lower' | 'upper'} (a split synth: with both
-    zones in the file each has 7 members, 2-8 and 9-15). The other tracks get channels outside the zones: a kit
-    keeps channel 10, and a zone shrinks (to 4 members at least) to leave each plain track a channel; the reply
-    says how far. No poly pressure goes out: a song's lanes are per track, with no per-note pressure to carry (mpe=
-    gives each note its own channel pressure instead).
-    programs: a GM program change per track, 1 to 128 as a GM list numbers them (1 piano, 33 acoustic bass, 81
-    square lead), so a GM synth or a DAW's GM player picks the sound: {'bass': 33}, or a program per bar where the
-    sound changes, {'lead': {1: 81, 17: 82}}. With bars=, the program in force at the first bar goes at the file's
-    start. A track has no program of its own in ismail (its sound is its instrument), so a track left out has none.
+    -40..0 dB, 127 the fader), breath as cc:2 (0..1). In a lanes override, 'range' is the lane's values at the
+    message's ends (a bend range is [-r, r] or r). The reply names lanes with no message and values clamped to a
+    range. An MPE track puts each note on its own member channel with the track's lanes over its own span (bend
+    +-48, level as per-note channel pressure), after the MPE configuration (RPN 6); with both zones in the file each
+    has 7 members, 2-8 and 9-15. The other tracks get channels outside the zones: a kit keeps channel 10, and a zone
+    shrinks (to 4 members at least) to leave each plain track a channel; the reply says how far. No poly pressure
+    goes out: a song's lanes are per track, with no per-note pressure to carry (mpe gives each note its own channel
+    pressure instead). A track has no program of its own in ismail (its sound is its instrument), so a track left
+    out of programs has none; with bars, the program in force at the first bar goes at the file's start.
     Reach for it when the person wants to export or write the song or a part as MIDI for their DAW, a hardware
-    sequencer or an MPE synth, its lanes as pitch bend and controllers, its program changes."""
+    sequencer or an MPE synth, its lanes as pitch bend and controllers, its program changes. midi_play sends the
+    notes to a port live instead; midi_read goes the other way.
+
+    Args:
+        out: the .mid file to write; default <project>/exports/<song name>.mid.
+        tracks: track names to include; default every track with notes, muted ones too.
+        bars: [a, b]: only notes that start in those bars, moved so bar a is the file's bar 1; default the whole
+            song.
+        markers: {name: bar}, e.g. {'drop': 17}, shown as locators in the DAW; each must fall in the bars written.
+        lanes: lane-to-MIDI overrides, {lane: {'midi': 'bend' | 'pressure' | 'cc:<n>', 'range': [lo, hi]}} or
+            {lane: None} to leave one out; e.g. {'bend': {'range': 12}}. Default the mapping above.
+        mpe: tracks written as MPE: True or 'lower' (every melodic track, lower zone: master 1, members 2-16),
+            'upper' (master 16, members 15 down to 1), a list of track names (lower zone), or {track: 'lower' |
+            'upper'}.
+        programs: a GM program per track, 1 to 128 (1 piano, 33 acoustic bass, 81 square lead): {'bass': 33}, or
+            per bar where the sound changes, {'lead': {1: 81, 17: 82}}. Default none.
+    """
     P = _load(project)
     P.d = expand_project(P.d)                    # a track's arp goes out as its steps
     names = tracks or [n for n, t in P.d['tracks'].items() if t.get('notes')]
@@ -505,31 +511,38 @@ def _read_lanes(P, tr, target, notes, ctl, ranges, zones, lanes, base, asked=Non
 @op(mutates=True)
 def midi_read(project: str, file: str, into: dict = None, bar: int = 1, mode: str = 'replace',
               quantize: float = None, lanes: dict = None, mpe=None) -> str:
-    """Read a Standard MIDI File (.mid, from a DAW, a score program or the web). Without `into`, it lists what the
-    file holds: tempo and meter (and any changes), markers, and every track and channel with its note count, range
-    and bars. With into={<file track>: <ismail track>} it writes those notes into existing tracks (track_add first),
-    where <file track> is the track's name, '#<index>', or 'ch<1-16>' (that channel across the file, e.g. 'ch10' for
-    drums). bar: where the file's bar 1 lands. mode='replace' clears the span the notes cover on each target first,
-    'add' merges. quantize: a grid in beats (0.25 = 16ths) the starts snap to; default keeps them as played.
-    Positions are read in beats, so a file at another tempo keeps its bars at this project's tempo (the reply says
-    when the tempos differ).
+    """Read a Standard MIDI File (.mid, from a DAW, a score program or the web). Without into it only lists what
+    the file holds: tempo and meter (and any changes), markers, and every track and channel with its note count,
+    range, bars and GM program (1 to 128). With into it writes those notes into existing tracks of the song
+    (track_add first) and saves the song. Positions are read in beats, so a file at another tempo keeps its bars at
+    this project's tempo (the reply says when the tempos differ). into writes notes and lanes, not programs (a
+    track's sound is its instrument).
     Pitch bend and controllers in the part become the target's expression lanes (automation inst.lane.<name>,
     which a performer voice plays): pitch bend -> bend (semitones, at the file's RPN 0 bend range, else +-2), cc:1
     -> vib (0..50 cents), cc:11 -> level (-40..0 dB), cc:2 -> breath (0..1); the reply names the messages no lane
-    took. lanes: the map as data, as midi_write takes it ({lane: {'midi': 'bend' | 'pressure' | 'cc:<n>', 'range':
-    [lo, hi]}}, {lane: None} skips one), e.g. {'mute': {'midi': 'cc:20', 'range': [0, 1]}}. An MPE part (the file
-    configures MPE with RPN 6 in any track, lower or upper zone, sized as it says, or mpe=True, 'lower' or 'upper'
-    for a file that does not say; mpe=False reads it as one plain part, every channel's messages into one lane) is
-    read per note, in the configuration in force at its first note (the reply warns when it changes while the
-    part plays), its zone's member channels only; a part on a zone's master channel or outside every zone is a
-    plain part. Bend at +-48
+    took. Lanes replace the target's points over the span they cover; quantize moves notes only. An MPE part (the
+    file configures MPE with RPN 6 in any track, lower or upper zone, sized as it says) is read per note, in the
+    configuration in force at its first note (the reply warns when it changes while the part plays), its zone's
+    member channels only; a part on a zone's master channel or outside every zone is a plain part. Bend at +-48
     unless the file says, and per-note pressure -> level; a lane follows the newest note still sounding, since
     ismail's lanes are per track. Poly pressure (one key's own) is read the same way, as its channel's pressure
     following the newest key still held, onto the lane that takes pressure (lanes={'level': {'midi': 'pressure',
     'range': [-40, 0]}} on a plain part; a channel that sends channel pressure too keeps its own); the reply says
-    so. Lanes replace the target's points over the span they cover; quantize moves notes only. Reach for it when the person brings a .mid (from their DAW, a score program or the web) to open, read or
-    import into a song, its pitch bend, mod wheel, other controllers and MPE included. The listing names each
-    track's GM program (1 to 128); into= writes notes and lanes, not programs (a track's sound is its instrument)."""
+    so. Reach for it when the person brings a .mid (from their DAW, a score program or the web) to open, read or
+    import into a song, its pitch bend, mod wheel, other controllers and MPE included; midi_write goes the other way.
+
+    Args:
+        file: the .mid file's path.
+        into: {<file track>: <ismail track>}; a file track is its name, '#<index>', or 'ch<1-16>' (that channel
+            across the file, 'ch10' for drums). Default none: list the file, write nothing.
+        bar: the song bar where the file's bar 1 lands (default 1).
+        mode: 'replace' (default) clears the span the notes cover on each target first; 'add' merges.
+        quantize: a grid in beats (0.25 = 16ths) the note starts and lengths snap to; default keeps them as played.
+        lanes: the MIDI-to-lane map as midi_write takes it ({lane: {'midi': 'bend' | 'pressure' | 'cc:<n>',
+            'range': [lo, hi]}}, {lane: None} skips one); default the mapping above.
+        mpe: True, 'lower' or 'upper' reads a file that does not configure MPE as MPE in that zone; False reads it
+            as one plain part, every channel into one lane; default as the file says.
+    """
     path = os.path.abspath(file)
     if not os.path.exists(path):
         raise OpError(f"no file {path}")
@@ -626,12 +639,12 @@ def midi_read(project: str, file: str, into: dict = None, bar: int = 1, mode: st
 
 @op()
 def midi_ports() -> str:
-    """The MIDI ports this computer has now, by name: inputs (keyboards, pads, virtual ports that send to ismail)
-    and outputs (synths, sound modules, loopMIDI or IAC ports into a DAW, that ismail sends to). Inputs play through
-    a live set with live_midi, or lead its tempo with their clock (live_midi_clock_in) or its place with their
-    timecode (live_midi_timecode_in); outputs take a live track's notes (live_midi_out), the set's clock
-    (live_midi_clock) or its timecode (live_midi_timecode), or a song's notes from here (midi_play). On Windows, loopMIDI makes a virtual port that is both: ismail sends to
-    it, and the DAW takes it as an input."""
+    """List the MIDI ports this computer has now, by name: inputs (keyboards, pads, virtual ports that send to
+    ismail) and outputs (synths, sound modules, loopMIDI or IAC ports into a DAW, that ismail sends to). Reads only.
+    Inputs play through a live set with live_midi, or lead its tempo with their clock (live_midi_clock_in) or its
+    place with their timecode (live_midi_timecode_in); outputs take a live track's notes (live_midi_out), the set's
+    clock (live_midi_clock) or its timecode (live_midi_timecode), or a song's notes from here (midi_play). On
+    Windows, loopMIDI makes a virtual port that is both: ismail sends to it, and the DAW takes it as an input."""
     ins, outs = M.sources(), M.outputs()
     miss = M.backend_missing()
     none = f"  none{' (' + miss + ')' if miss else ''}"
@@ -651,13 +664,20 @@ def midi_play(project: str, port: str, tracks: list = None, bars: list = None, c
               clock: bool = False, max_s: float = 600) -> str:
     """Play the song's notes to a MIDI output in real time, from here, with no live set: to hear a part on a
     hardware synth, or through a loopMIDI / IAC port on an instrument in Ableton or FL Studio, or to check a port
-    and a channel before a set. Blocks until the last note ends (Ctrl+C stops it; every note gets its note-off).
-    port: an output's name or a unique part of it (midi_ports). tracks: names (default every unmuted track with
-    notes); bars: [a, b] plays those bars, bar a first (default the whole song). Channels as midi_write: kits on 10,
-    other tracks 1 to 16 in order; channel=<1-16> puts every track on that one (one synth). Notes land where they
-    sound, nudges included, at the project's tempo. clock=True also sends MIDI clock (24 per beat, one beat of
-    pulses before Start, Stop at the end) so a drum machine or a DAW on external sync plays along. max_s: refuses a
-    longer span (choose bars). The reply says how late the messages went out."""
+    and a channel before a set. Changes nothing in the song. Blocks until the last note ends (Ctrl+C stops it;
+    every note gets its note-off). Channels as midi_write: kits on 10, other tracks 1 to 16 in order. Notes land
+    where they sound, nudges included, at the project's tempo. The reply says how late the messages went out.
+    midi_write writes a file instead; live_midi_out sends a live set's track.
+
+    Args:
+        port: an output's name or a unique part of it (midi_ports lists them).
+        tracks: track names to play; default every unmuted track with notes.
+        bars: [a, b]: plays those bars, bar a first; default the whole song.
+        channel: 1 to 16 puts every track on that one channel (one synth); default one channel per track.
+        clock: True also sends MIDI clock (24 per beat, one beat of pulses before Start, Stop at the end) so a drum
+            machine or a DAW on external sync plays along.
+        max_s: the longest span in seconds it will play (default 600); a longer one is refused: choose bars.
+    """
     P = _load(project)
     P.d = expand_project(P.d)                    # a track's arp goes out as its steps
     names = tracks or [n for n, t in P.d['tracks'].items() if t.get('notes') and not t.get('mute')]

@@ -137,9 +137,16 @@ def _now_line(reqs, now):
 @op(mutates=True)
 def request_add(who: str, what: str, venue: str = None, note: str = None) -> str:
     """Put a viewer's song request in the queue the DJ plays from. Reach for it when chat asks for a song, a style or
-    a change for the set. who: the viewer's name as chat shows it. what: the request in a few words ("deep house",
-    "a sad cello over rain"). venue: where they asked (credit and replies). note: anything the DJ should know. Returns
-    its id and its place in line; the DJ reads the line with request_next at a phrase end."""
+    a change for the set; chat_commands queues `!request` lines by itself (with the venue's rules), this one queues
+    any you take by hand. Returns its id and its place in line; the DJ reads the line with request_next at a phrase
+    end.
+
+    Args:
+        who: the viewer's name as chat shows it.
+        what: the request in a few words ("deep house", "a sad cello over rain"), under 300 characters.
+        venue: the venue they asked on (for credit, replies, and telling apart two viewers of one name).
+        note: anything the DJ should know.
+    """
     who, what = str(who or '').strip(), ' '.join(str(what or '').split())
     if not who or not what:
         raise OpError("request_add needs who= (the viewer's name) and what= (the request in a few words)")
@@ -156,9 +163,13 @@ def request_add(who: str, what: str, venue: str = None, note: str = None) -> str
 
 @op()
 def request_list(status: str = 'waiting') -> str:
-    """The request queue: what plays now, then the waiting requests in the order they play (most votes first, then
-    first asked), with their positions. status: waiting (the default), playing, done, skipped, or all (every
-    request, newest last)."""
+    """List the request queue: what plays now, then the waiting requests in the order they play (most votes first,
+    then first asked), with their positions. Reads only; request_next gives just the first, request_where one
+    viewer's.
+
+    Args:
+        status: waiting (the line, with what plays now), playing, done, skipped, or all (every request, newest last).
+    """
     if status not in STATUSES + ('all',):
         raise OpError(f"status {status!r}: one of {', '.join(STATUSES + ('all',))}")
     reqs, now = state(), time.time()
@@ -177,11 +188,17 @@ def request_list(status: str = 'waiting') -> str:
 
 @op(mutates=True)
 def request_mark(id: int, status: str, note: str = None, on_screen: bool = True) -> str:
-    """Move a request along: playing (the DJ started it; one that was playing is marked done), done, skipped, or
-    waiting (back in line). note: why, for the MC to tell the viewer ("played as a dnb mix"). on_screen: when it
-    starts playing, the stream's `now` line says whose request it is ("request from @name: now playing ..."); the
-    stream server must be up for that, and the mark counts either way. Each state's UTC time is kept
-    (request_list(status='all') shows them)."""
+    """Mark a request's state, moving it along the queue: playing (the DJ started it; one that was playing is marked
+    done), done, skipped, or waiting (back in line). Each state's UTC time is kept (request_list(status='all') shows
+    them).
+
+    Args:
+        id: the request's id (#n), as request_list shows it.
+        status: playing, done, skipped or waiting.
+        note: why, for the MC to tell the viewer ("played as a dnb mix").
+        on_screen: on playing, the stream's `now` line says whose request it is (needs the stream server up; the mark
+            counts either way).
+    """
     if status not in STATUSES:
         raise OpError(f"status {status!r}: one of {', '.join(STATUSES)}")
     with _lock():
@@ -214,8 +231,9 @@ def _on_screen(r):
 
 @op()
 def request_next() -> str:
-    """The first waiting request, for the DJ to read at a phrase end: what, who, how long it waited, and how many are
-    behind it. It changes nothing; request_mark(id, 'playing') when it starts."""
+    """Show the first waiting request, for the DJ to read at a phrase end: what, who, how long it waited, and how
+    many are behind it. It changes nothing; request_mark(id, 'playing') when it starts. request_list shows the whole
+    line."""
     reqs, now = state(), time.time()
     line = line_up(reqs)
     if not line:
@@ -228,10 +246,14 @@ def request_next() -> str:
 
 @op()
 def request_where(who: str, venue: str = None) -> str:
-    """When a viewer's request plays: its place in line and about how long until it plays (timed from the requests
-    played so far), or that it is playing or played. Reach for it when a viewer asks when theirs plays or how long
-    until their request. who: their name as chat shows it (any case). venue: only theirs from that venue, when two
-    sites have the same name."""
+    """Tell when a viewer's request plays: its place in line and about how long until it plays (timed from the
+    requests played so far), or that it is playing or played. Reads only. Reach for it when a viewer asks when theirs
+    plays or how long until their request.
+
+    Args:
+        who: their name as chat shows it (any case).
+        venue: only theirs from that venue, when two sites have the same name.
+    """
     reqs, now = state(), time.time()
     key = str(who or '').strip().lower()
     mine = [r for r in reqs.values() if str(r['who']).lower() == key and (venue is None or r.get('venue') == venue)]
@@ -285,7 +307,13 @@ def last_reward(key):
 def request_vote(id: int, who: str, venue: str = None) -> str:
     """Count a viewer's vote for a waiting request: more votes play sooner (ties go to the first asked). One vote
     per viewer per request, never for their own. chat_commands counts `!vote <id>` lines by itself; this is for a
-    vote that came another way. who / venue: the voter, as chat shows them."""
+    vote that came another way.
+
+    Args:
+        id: the waiting request's id (#n).
+        who: the voter's name as chat shows it.
+        venue: the venue the voter is on (one viewer is one name on one venue).
+    """
     if not str(who or '').strip():
         raise OpError("request_vote needs who= (the voter's name as chat shows it)")
     with _lock():
@@ -328,12 +356,15 @@ def _write_credits(p, lines):
 
 @op(mutates=True)
 def request_credits(ids: list = None, path: str = None) -> str:
-    """Credit lines for the viewers whose requests shaped a song: their name, where they asked and what they asked
-    for, for the song's CREDITS.md. Reach for it when a song made from chat's requests is finished. ids: those
-    requests (default: every one that played). path: a CREDITS.md or a song folder (its CREDITS.md): the lines go
-    under "## Requests from chat", each one once; without path they come back to paste. credits(overwrite=True)
-    rewrites the file from SOURCES, so run this again after it. Name a viewer in a song only with their OK: ask them
-    in chat first."""
+    """Write credit lines for the viewers whose requests shaped a song: one each with their name, where they asked
+    and what they asked for, into the song's CREDITS.md with path, else returned to paste. Reach for it when a
+    song made from chat's requests is finished. credits(overwrite=True) rewrites the file from SOURCES, so run this
+    again after it. Name a viewer in a song only with their OK: ask them in chat first.
+
+    Args:
+        ids: the requests to credit (an id or a list); default every one that played.
+        path: a CREDITS.md or a song folder (its CREDITS.md): the lines go under "## Requests from chat", each once.
+    """
     reqs = state()
     if ids is None:
         pick = [r for r in sorted(reqs.values(), key=lambda r: r['id']) if r['status'] in ('playing', 'done')]

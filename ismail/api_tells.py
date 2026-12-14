@@ -417,10 +417,17 @@ def pull_number(project, reply, key):
 def tell_add(project: str, id: str, what: str, words: str = None, source: str = None, when: str = None,
              where: str = None) -> str:
     """Log a new tell: a fault the person hears in a sound and names ("boxy", "the distortion type is wrong"), in
-    the song's tell ledger (<song>/notes/tells.jsonl, append-only). id: short kebab-case (dist-type); what: the
-    fault in your words; words: theirs, verbatim, 20 words or fewer; source: where they said it (a voice note id,
-    an exam, a picture round); when: UTC ISO of when they said it (default now); where: the song, clip or window.
-    Reach for it the first time the person names a fault in how something sounds; a repeat is tell_heard."""
+    the song's tell ledger (<song>/notes/tells.jsonl, append-only). Reach for it the first time the person names a
+    fault in how something sounds; a repeat is tell_heard.
+
+    Args:
+        id: the tell's id, short kebab-case (dist-type), at most 32 characters.
+        what: the fault in your words.
+        words: theirs, verbatim, 20 words or fewer.
+        source: where they said it (a voice note id, an exam, a picture round).
+        when: when they said it, UTC ISO (2026-10-23T19:55:36Z); default now.
+        where: the song, clip or window it is heard in.
+    """
     tid = str(id or '').strip()
     if not ID_RE.match(tid) or len(tid) > 32:
         raise OpError(f"id {id!r}: use short kebab-case, e.g. dist-type")
@@ -439,9 +446,15 @@ def tell_add(project: str, id: str, what: str, words: str = None, source: str = 
 
 @op(mutates=True)
 def tell_heard(project: str, id: str, words: str, source: str, when: str = None) -> str:
-    """The person named a tell again: their words (verbatim, 20 words or fewer), where (a voice note id, an exam,
-    a picture round) and when (UTC ISO, default now). A tell named twice whose gap does not shrink shows NOT MOVING
-    in tell_show."""
+    """Log that the person named a known tell again, in the song's tell ledger. Reach for it on every repeat; the
+    first naming is tell_add. A tell named twice whose gap does not shrink shows NOT MOVING here and in tell_show.
+
+    Args:
+        id: the tell's id from tell_add (tell_show lists them).
+        words: theirs, verbatim, 20 words or fewer.
+        source: where they said it (a voice note id, an exam, a picture round).
+        when: when they said it, UTC ISO; default now.
+    """
     p = _said_problem(words)
     if p:
         raise OpError(f"words: {p}")
@@ -460,14 +473,26 @@ def tell_heard(project: str, id: str, words: str, source: str, when: str = None)
 def tell_measure(project: str, id: str, metric: str, ours: float = None, target: float = None, gap: float = None,
                  source: str = None, reply: str = None, pull: str = None, target_reply: str = None,
                  round: str = None, when: str = None) -> str:
-    """One measured row for a tell: ours against the target on one metric (the same metric name every round), so
-    the ledger sees whether the gap shrinks. gap = ours - target unless given (a distance is its own gap: target=0).
-    Instead of typing numbers, pass a measuring op's reply (or the path of a saved reply or .json report) as
-    reply=: sound_compare(a=ours, b=the reference) gives distance, bands, envelope, width, pitch clarity, centroid
-    and 'band <Hz>'; region_measure gives share, box, reference band (its target from target_reply=, the same
-    measure on the reference, or target=); sound_zoom_diff gives grain, strokes, plumes (mean |z|, target the
-    controls'). pull: which number (default the metric). round: the round's name; source: the files or run.
-    Reach for it every round, once per open tell."""
+    """Log one measured row for a tell in the song's tell ledger: ours against the target on one metric, so the
+    ledger sees whether the gap shrinks. Reach for it every round, once per open tell.
+    Instead of typing numbers, pass a measuring op's reply: sound_compare(a=ours, b=the reference) gives distance,
+    bands, envelope, width, pitch clarity, centroid and 'band <Hz>'; region_measure gives share, box, reference band
+    (its target from target_reply= or target=); sound_zoom_diff gives grain, strokes, plumes (mean |z|, target the
+    controls'). A distance is its own gap: target=0.
+
+    Args:
+        id: the tell's id from tell_add.
+        metric: the measure's name with its unit, the same string every round.
+        ours: your number; or give reply= instead.
+        target: the reference's number.
+        gap: the gap itself; default ours - target.
+        source: the files or run measured; default the reply's file when reply= is a path.
+        reply: a measuring op's reply text, or the path of a saved reply or .json report, in place of ours.
+        pull: which number of the reply to take (a reply key, or a dotted path in a .json); default the metric.
+        target_reply: the same measuring op's reply on the reference, to take the target from.
+        round: the round's name; rows of one round are read together.
+        when: when it was measured, UTC ISO; default now.
+    """
     if not str(metric or '').strip():
         raise OpError("metric: the measure's name with its unit, the same string every round")
     pulled = origin = op_name = None
@@ -510,9 +535,17 @@ def tell_measure(project: str, id: str, metric: str, ours: float = None, target:
 @op(mutates=True)
 def tell_judged(project: str, id: str, verdict: str, source: str, words: str = None, round: str = None,
                 when: str = None) -> str:
-    """The person's verdict on a tell after a blind round: passed (they could not tell it), failed (they caught it)
-    or better (still there, less). source: the exam, panel or voice note; words: theirs, 20 words or fewer; when:
-    UTC ISO (default now). Closing a tell needs a passed verdict after its last measure."""
+    """Log the person's verdict on a tell after a blind round, in the song's tell ledger. Closing a tell
+    (tell_status) needs a passed verdict after its last measure.
+
+    Args:
+        id: the tell's id from tell_add.
+        verdict: passed (they could not tell it), failed (they caught it) or better (still there, less).
+        source: the exam, panel or voice note the verdict came from.
+        words: theirs, verbatim, 20 words or fewer.
+        round: the round's name, as in tell_measure.
+        when: when they judged, UTC ISO; default now.
+    """
     v = str(verdict or '').strip().lower()
     if v not in VERDICTS:
         raise OpError(f"verdict {verdict!r}: one of {', '.join(VERDICTS)}")
@@ -531,8 +564,15 @@ def tell_judged(project: str, id: str, verdict: str, source: str, words: str = N
 
 @op(mutates=True)
 def tell_status(project: str, id: str, status: str, why: str = None, when: str = None) -> str:
-    """Open or close a tell. Closing is refused without a "passed" tell_judged verdict after its last measure (a
-    new measure after the pass needs a new blind round)."""
+    """Open or close a tell in the song's tell ledger. Closing is refused without a "passed" tell_judged verdict
+    after its last measure (a new measure after the pass needs a new blind round).
+
+    Args:
+        id: the tell's id from tell_add.
+        status: open or closed.
+        why: a few words kept with the change.
+        when: when it changed, UTC ISO; default now.
+    """
     s = str(status or '').strip().lower()
     if s not in STATES:
         raise OpError(f"status {status!r}: {' or '.join(STATES)}")
@@ -591,10 +631,16 @@ def _render(t, min_shrink):
 
 @op()
 def tell_show(project: str, open_only: bool = True, id: str = None, min_shrink: float = MIN_SHRINK) -> str:
-    """The song's tell ledger as a table per tell: every time the person named it, its last measures (target, ours,
-    gap, shrank) and verdicts. Flags NOT MOVING on an open tell named twice or more whose gap did not shrink (by more
-    than min_shrink) between its last two measures, or that was never measured. Run it before every round; a NOT
-    MOVING tell gets a different method, not another try of the same one. open_only=False shows closed ones too."""
+    """Show the song's tell ledger, read only, as a table per tell: every time the person named it, its last measures
+    (target, ours, gap, shrank) and verdicts. Flags NOT MOVING on an open tell named twice or more whose gap did not
+    shrink between its last two measures, or that was never measured. Run it before every round; a NOT MOVING tell
+    gets a different method, not another try of the same one. tell_check validates the log instead.
+
+    Args:
+        open_only: False shows closed tells too.
+        id: show only this tell (open or closed).
+        min_shrink: how much |gap| must fall between the last two measures to count as shrinking (default 0.5).
+    """
     path, events = _load(project)
     tells = fold(events)
     if id:
@@ -625,8 +671,9 @@ def tell_show(project: str, open_only: bool = True, id: str = None, min_shrink: 
 
 @op()
 def tell_check(project: str) -> str:
-    """Validate the song's tell ledger: unknown ids, times out of order, rows that are not JSON or miss a field, and
-    closed tells without a pass. Each problem says what to do next. The write ops refuse while it has problems."""
+    """Check the song's tell ledger, read only: unknown ids, times out of order, rows that are not JSON or miss a
+    field, and closed tells without a pass. Each problem says what to do next. The write ops refuse while it has
+    problems; tell_show shows the tells themselves."""
     path, events = _load(project)
     problems = _read(path)[1] + validate(events)
     if problems:
@@ -637,9 +684,13 @@ def tell_check(project: str) -> str:
 
 @op(mutates=True)
 def tell_import(project: str, path: str) -> str:
-    """Adopt an existing tells.jsonl (the prototype's shape, e.g. one kept by hand in a song's notes) as this song's
+    """Import an existing tells.jsonl (the prototype's shape, e.g. one kept by hand in a song's notes) as this song's
     tell ledger. It is checked first, and goes only into an empty ledger; the source file is left as it is. A song
-    whose ledger is already at <song>/notes/tells.jsonl needs no import."""
+    whose ledger is already at <song>/notes/tells.jsonl needs no import.
+
+    Args:
+        path: the tells.jsonl to import; a relative path is looked up here, then in the song folder.
+    """
     src = str(path or '')
     if not os.path.isabs(src) and not os.path.isfile(src):
         src = os.path.join(str(project), src)

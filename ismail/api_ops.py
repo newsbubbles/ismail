@@ -19,8 +19,8 @@ CATEGORIES = [
       'config_', 'version')),
     ('sketch', 'a quick sketch from words, kept or dropped', ('sketch', 'sketch_keep', 'sketch_wait')),
     ('write', 'tracks, notes, patterns, buses, automation, stem maps',
-     ('track_add', 'track_set', 'track_remove', 'bus_add', 'notes_write', 'notes_read', 'notes_clear', 'notes_copy',
-      'notes_transform', 'pattern_write', 'automation_', 'stem_map_set', 'audio_place', 'track_arp',
+     ('track_add', 'track_set', 'track_remove', 'bus_add', 'bus_remove', 'notes_write', 'notes_read', 'notes_clear',
+      'notes_copy', 'notes_transform', 'pattern_write', 'automation_', 'stem_map_set', 'audio_place', 'track_arp',
       'track_midi_fx')),
     ('sounds', 'choosing and making sounds: the kit by family, voices, instruments, presets, effects, samples, speech',
      ('kit', 'voices_list', 'voice_help', 'instrument_help', 'instrument_set', 'instrument_show', 'presets_list', 'fx_',
@@ -183,12 +183,18 @@ def _score(need, entry, idf, avg):
 @op()
 def ops_find(need: str = None, role: str = None, category: str = None, n: int = 8) -> str:
     """Find the op for what you need, by purpose, from each op's own description (so it is never out of date).
-    need: in plain words ("let the person mark the difference between two pictures", "formants of a vowel",
-    "match a level to the reference"): the n best ops with their first line and shelf. role: song, voice, sound,
-    dj, mc, stage, film or dev: the ops that role reaches for first, shelf by shelf (with need: the search, the role's
-    shelves first). category: every op on one shelf. No arguments: the shelves and the roles. Then read an op's full
-    description through your tool list, or call it. Writing an op: a sentence 'Reach for it when ...' in its
-    description, in the words a person or agent would ask with, counts as much as its first line here."""
+    Reads only. No arguments: the shelves and the roles. Then read an op's full description through your tool list,
+    or call it. Writing an op: a sentence 'Reach for it when ...' in its description, in the words a person or agent
+    would ask with, counts as much as its first line here.
+
+    Args:
+        need: what you want to do, in plain words ("formants of a vowel", "match a level to the reference"): the n
+            best ops with their first line and shelf.
+        role: song, voice, sound, dj, mc, stage, film or dev: that role's shelves, first ones first; with need, the
+            search ranks the role's shelves higher.
+        category: one shelf: every op on it; with need, the search stays on that shelf.
+        n: how many ops a need search returns (default 8).
+    """
     if role is not None and role not in ROLES:
         raise OpError(f"unknown role {role!r}; roles: {', '.join(ROLES)}. Or search by need without a role")
     shelves = {c[0]: c for c in CATEGORIES}

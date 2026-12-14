@@ -277,19 +277,23 @@ def _report_common(plan, L):
 
 @op()
 def song_compress(project: str, dry: bool = True) -> str:
-    """A finished song's stems and named renders as FLAC, bit for bit: about a fifth of the space. One song per
-    call, run by its owner or the user (no sweep over songs). dry=True (the default) only reports: the files, GB
-    now, GB after (estimated from a few files), what is skipped and why, and the song's own scripts that name a .wav
-    (their owners' code: they read WAV only). dry=False writes each FLAC at the WAV's bit depth, reads it back and
-    compares every sample, and only then moves the WAV to the reclaim folder at the root of the drive:
+    """Compress one finished song's stems and named renders to FLAC, bit for bit: about a fifth of the space. One
+    song per call, run by its owner or the user (no sweep over songs). A dry run (the default) only reports: the
+    files, GB now, GB after (estimated from a few files), what is skipped and why, and the song's own scripts that
+    name a .wav (their owners' code: they read WAV only). A real run writes each FLAC at the WAV's bit depth, reads it
+    back and compares every sample, and only then moves the WAV to the reclaim folder at the root of the drive:
     <root>/_reclaim/flac_<date>/<song>/<path from the drive root> (D:\\_reclaim on Windows; its manifest.json lists
     every move, README.txt names the folder). It never deletes: the space comes back when the user deletes that
     folder. Scope: renders/stems/, the
     reference's stems folder, renders/*.wav except latest.wav (a latest.wav that copies a named render becomes a
     hard link to it). Never touched: float WAVs (FLAC has no float), anything under live/, sounds/, takes, exam
     folders, and the folders Voice keeps (boom_trance/takes, vox/exam/clips, vox/work/cache, vox/rec). Every reader
-    in ismail finds <name>.flac when <name>.wav is gone; a new render writes WAV again and wins. dry=False runs in a
-    CPU slot on the shared machine."""
+    in ismail finds <name>.flac when <name>.wav is gone; a new render writes WAV again and wins. A real run takes a
+    CPU slot on the shared machine.
+
+    Args:
+        dry: True (default) only reports what would happen; False converts, verifies and moves the WAVs.
+    """
     P = _load(project)
     plan = _Plan(P)
     now = plan.wav_bytes()

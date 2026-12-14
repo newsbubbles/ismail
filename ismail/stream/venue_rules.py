@@ -44,13 +44,22 @@ def venue_rules(venue: str = '*', request: bool = None, vote: bool = None, love:
                 reward_s: float = None, exempt_mods: bool = None, reset: bool = False) -> str:
     """Set and show a venue's chat command rules, which chat_commands applies to every `!request`, `!vote` and
     `!love`. Reach for it when you limit requests per viewer, set a cooldown between them, or close requests or votes
-    on a site. venue: a venue's name, or '*' (the default for every venue; a venue's own rules win). request / vote /
-    love: the command is open. max_waiting: requests one viewer may have waiting (1). cooldown_s: seconds between
-    one viewer's requests (600). duplicates: a request like one already waiting counts as a vote for it instead
-    (true). max_len: the longest request text (120). reward_s: one `!vote` or `!love` per viewer in this many
-    seconds (60; 0: no limit), so the reward channel cannot be spammed. exempt_mods: the channel owner and mods skip
-    max_waiting and cooldown_s (true). reset: the venue back to the default. Call it with only venue= to see the
-    rules."""
+    on a site. Saved in the stream home; works with the server down. Call it with only venue= to see the rules of
+    every venue. A rule you leave out keeps its value; the built-in defaults are in brackets.
+
+    Args:
+        venue: a venue's name, or '*' (the rules for every venue; a venue's own rules win over it).
+        request: True opens `!request`, False closes it (True).
+        vote: True opens `!vote`, False closes it (True).
+        love: True opens `!love`, False closes it (True).
+        max_waiting: requests one viewer may have waiting, 1-20 (1).
+        cooldown_s: seconds between one viewer's requests, 0-86400 (600).
+        duplicates: True: a request like one already waiting counts as a vote for it instead (True).
+        max_len: the longest request text in characters, 10-300 (120).
+        reward_s: one `!vote` or `!love` per viewer in this many seconds, 0-3600 (60; 0: no limit).
+        exempt_mods: True lets the channel owner and mods skip max_waiting and cooldown_s (True).
+        reset: True drops the venue's own rules first (back to '*' and the defaults); rules given here then apply.
+    """
     venues = C.load_venues()
     if venue != '*' and venue not in venues:
         raise OpError(f"no venue {venue!r}: '*' (every venue) or one of {', '.join(sorted(venues)) or 'none yet'}")
@@ -209,15 +218,19 @@ def _love(d, who, rules, now):
 
 @op(mutates=True)
 def chat_commands(lines) -> str:
-    """Handle chat's `!request <text>`, `!vote <id>` and `!love` by the venue's rules (venue_rules), the same way
-    every time: a request is queued for the DJ, refused (too many waiting, too soon, too long, closed) or, when one
+    """Apply the venue's rules (venue_rules) to chat's `!request <text>`, `!vote <id>` and `!love`, handling each
+    command the same way every time: a request is queued for the DJ, refused (too many waiting, too soon, too long, closed) or, when one
     like it is waiting, counted as a vote for that one; a vote moves a request up; a `!love` counts for what plays
     (request_next shows them) with no reply. One `!vote` or `!love` per viewer per reward_s seconds (venue_rules), so
-    the reward channel cannot be spammed. Reach for it when chat_watch returns lines
-    with commands in them. lines: chat_watch's JSON as it came (or its lines). Returns JSON {replies: [{reply_to,
-    text}], handled, left}: say each reply with chat_say(text, reply_to=...). A line is acted on once, however often
-    it is handed in. left: commands it does not decide (`!vote a` in a vote of yours), and every other line is
-    yours as before."""
+    the reward channel cannot be spammed. Reach for it when chat_watch returns lines with commands in them;
+    request_add and request_vote are for requests and votes taken by hand. Returns JSON {replies: [{reply_to, text}],
+    handled, left}: say each reply with chat_say(text, reply_to=...). A line is acted on once, however often it is
+    handed in. left: commands it does not decide (`!vote a` in a vote of yours), and every other line is yours as
+    before.
+
+    Args:
+        lines: chat_watch's JSON as it came, its 'lines' list, or a list of chat lines.
+    """
     lines = _lines_of(lines)
     replies, handled, left = [], [], []
     saved = _load()

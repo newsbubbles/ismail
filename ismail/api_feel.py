@@ -294,17 +294,25 @@ def _pos_line(by, labels):
 @op()
 def analyze_feel(project: str, source: str, bars: list, per_beat: int = 2, band: list = None,
                  against: str = None, window_ms: float = 50.0) -> str:
-    """The per-note feel of a part: what makes a draft "sound MIDI" or "mechanical", measured on a beat line that
-    follows the record (a drifting or rubato take stays locked). For every slot of bars [a, b] (the beats, and the
-    8ths (per_beat=2) or 16ths (per_beat=4) spread evenly between the followed beats) it reads the onset within
-    window_ms in `band` ([lo, hi] Hz, default [600, 4000]) and the slot's peak level there, then prints: the timing
-    spread (sd, ms) of the notes between the beats with each beat's own offset taken out; where the offbeat 8th sits
-    as a share of the beat (0.500 = even); the mean level by metric position against its bar's mean (beat 1, 2, ...,
-    and the e, &, a); the sd of note-to-note level steps; the beats it could not follow. against='ref' (with
-    source='render' or 'track:<name>') prints both columns and the differences, and names the ones that read as
-    MIDI-like. Reach for it when a draft sounds MIDI, mechanical, robotic, stiff or quantized against a reference,
-    or to check feel_from_ref's result. Read a stem (ref:<stem>, track:<name>) when the part shares its band with
-    others."""
+    """Measure the per-note feel of a part: what makes a draft "sound MIDI" or "mechanical", on a beat line that
+    follows the record (a drifting or rubato take stays locked). Reads only. For every slot of the bars (the beats,
+    and the 8ths or 16ths spread evenly between the followed beats) it reads the onset within window_ms in band and
+    the slot's peak level there, then prints: the timing spread (sd, ms) of the notes between the beats with each
+    beat's own offset taken out; where the offbeat 8th sits as a share of the beat (0.500 = even); the mean level by
+    metric position against its bar's mean (beat 1, 2, ..., and the e, &, a); the sd of note-to-note level steps;
+    the beats it could not follow. With against it prints both columns and the differences, and names the ones that
+    read as MIDI-like. Reach for it when a draft sounds MIDI, mechanical, robotic, stiff or quantized against a
+    reference, or to check feel_from_ref's result; feel_from_ref writes the reference's feel into the notes.
+
+    Args:
+        source: audio to read: render, ref, ref:<stem>, track:<name>, sound:<name> or a file path. Read a stem when
+            the part shares its band with others.
+        bars: [a, b], inclusive, from 1.
+        per_beat: slots a beat: 2 (8ths, default) or 4 (16ths).
+        band: [lo, hi] Hz the onsets and levels are read in (default [600, 4000]; [6000, 10000] for hats).
+        against: a second source to compare with, e.g. 'ref' (with source='render' or 'track:<name>').
+        window_ms: how far from a slot an onset may be, in ms (default 50).
+    """
     P = _load(project)
     bars = _check(P, bars, per_beat)
     band = _band(band)
@@ -424,19 +432,31 @@ def _share(pos, per, mid):
 @op(mutates=True)
 def feel_from_ref(project: str, track: str, bars: list, source: str = 'ref', per_beat: int = 2, band: list = None,
                   time: float = 1.0, level: float = 0.7, window_ms: float = 50.0, dry_run: bool = False) -> str:
-    """Write a reference's per-note timing and level into a track's notes. It follows the record's beats over bars
-    [a, b] from the project grid and its bar 1 (each beat snaps to the strongest nearby onset, so a drifting or
-    rubato take stays locked, and it says where it lost the beat), then for every note of `track` on a slot (a beat,
-    or the 8ths (per_beat=2) or 16ths (per_beat=4) spread evenly between the followed beats) it reads the record's
-    onset within window_ms of the slot in `band` ([lo, hi] Hz, default [600, 4000]: the band the part sounds in),
-    and the slot's peak level there over its first 60 % against the mean of its bar (the bar's own loudness stays
-    with the score and the faders), clipped to +-6 dB. Each note moves to its slot plus time x the record's offset
-    against its own beat (time=1.0: the record's place; written as the note's @offset nudge, so it stays on its
-    beat in notes_read) and its velocity scales by 10**(level x dB / 20). The project plays one tempo: the record's
-    drift is not written, only each note's place against its beat. Notes on slots with no clear onset, off the
-    slots, or on beats it could not follow are left alone. dry_run=True prints what it would change. undo() takes
-    it back; run it once per draft (velocities scale again on a second run). Reach for it when a draft sounds MIDI,
-    mechanical or quantized against a reference: analyze_feel(source='render', against='ref') first, then this."""
+    """Write a reference's per-note timing and level into one track's notes. It follows the record's beats over
+    bars from the project grid and its bar 1 (each beat snaps to the strongest nearby onset, so a drifting or rubato
+    take stays locked, and it says where it lost the beat), then for every note of the track on a slot (a beat, or
+    the 8ths or 16ths spread evenly between the followed beats) it reads the record's onset within window_ms of the
+    slot in band, and the slot's peak level there over its first 60 % against the mean of its bar (the bar's own
+    loudness stays with the score and the faders), clipped to +-6 dB. Each note moves to its slot plus time x the
+    record's offset against its own beat (written as the note's @offset nudge, so it stays on its beat in
+    notes_read) and its velocity scales by 10**(level x dB / 20). The project plays one tempo: the record's drift is
+    not written, only each note's place against its beat. Notes on slots with no clear onset, off the slots, or on
+    beats it could not follow are left alone. undo() takes it back; run it once per draft (velocities scale again on
+    a second run). Reach for it when a draft sounds MIDI, mechanical or quantized against a reference:
+    analyze_feel(source='render', against='ref') first, then this.
+
+    Args:
+        track: the track whose notes are moved and rescaled.
+        bars: [a, b], inclusive, from 1.
+        source: the record to take the feel from (default 'ref'): ref, ref:<stem>, render, track:<name>,
+            sound:<name> or a file path.
+        per_beat: slots a beat: 2 (8ths, default) or 4 (16ths).
+        band: [lo, hi] Hz the part sounds in, where onsets and levels are read (default [600, 4000]).
+        time: share of the record's offset written, 0 (none) to 2 (default 1.0: the record's place).
+        level: share of the record's level difference written, 0 (none) to 2 (default 0.7).
+        window_ms: how far from a slot an onset may be, in ms (default 50).
+        dry_run: True prints what it would change and writes nothing.
+    """
     P = _load(project)
     tr = P.track(track)
     bars = _check(P, bars, per_beat)
