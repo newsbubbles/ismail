@@ -30,6 +30,7 @@ warnings.filterwarnings('ignore')
 
 from fastmcp import FastMCP  # noqa: E402
 from fastmcp.exceptions import ToolError  # noqa: E402
+from mcp.types import ToolAnnotations  # noqa: E402
 from pydantic import Field  # noqa: E402
 
 from ismail.api import OPS, OpError  # noqa: E402
@@ -75,7 +76,7 @@ def build(names=None):
     """A server with these ops as its tools, in OPS order as given (None: every op)."""
     server = FastMCP('ismail', instructions=GUIDE, version=_version())
     for name in (OPS if names is None else names):
-        server.tool(_wrap(name, OPS[name]), name=name)
+        server.tool(_wrap(name, OPS[name]), name=name, annotations=ToolAnnotations(**tooldocs.hints(name)))
     return server
 
 

@@ -649,6 +649,36 @@ def bus_add(project: str, name: str, fx: list = None, volume_db: float = 0.0) ->
     return f"added bus {name!r}"
 
 
+@op(mutates=True)
+def bus_remove(project: str, name: str, reroute: bool = False) -> str:
+    """Delete one bus with its fx chain, fader and automation; undo restores it. Refused while a track still outputs
+    or sends to it, naming those tracks, unless reroute=True. Reach for it to drop a return or group bus you no longer
+    use. bus_add makes one, track_set(output=, sends=) changes what feeds it, and track_remove deletes a track.
+
+    Args:
+        name: the bus to delete (project_info lists the buses).
+        reroute: True first moves every track that outputs to it to the master and drops every send to it.
+    """
+    P = _load(project)
+    if name not in P.d.get('buses', {}):
+        raise OpError(f"no bus {name!r}; buses: {list(P.d.get('buses', {})) or 'none'}")
+    outs = [t for t, tr in P.d['tracks'].items() if tr.get('output') == name]
+    sends = [t for t, tr in P.d['tracks'].items() if name in (tr.get('sends') or {})]
+    if (outs or sends) and not reroute:
+        raise OpError(f"bus {name!r} is still fed: " + '; '.join(x for x in (
+            f"output of {outs} (track_set(output='master'))" if outs else '',
+            f"sends from {sends} (track_set(sends=...) without it)" if sends else '') if x)
+            + ". Or bus_remove(reroute=True) does both, then deletes it")
+    for t in outs:
+        P.d['tracks'][t]['output'] = 'master'
+    for t in sends:
+        del P.d['tracks'][t]['sends'][name]
+    del P.d['buses'][name]
+    P.save()
+    return f"removed bus {name!r}" + (f"; {outs} now output to the master" if outs else '') + \
+        (f"; sends to it dropped from {sends}" if sends else '')
+
+
 # ------------------------------------------------------------------ instruments
 
 @op()

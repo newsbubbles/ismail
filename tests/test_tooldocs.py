@@ -69,3 +69,17 @@ def test_split(doc, want):
         pass
     f.__doc__ = doc
     assert tooldocs.split(f) == want
+
+
+def test_hint_lists_name_real_ops_and_no_undoable_edit_is_read_only():
+    from ismail.api import MUTATING
+    assert not (tooldocs.READ_ONLY | tooldocs.OPEN_WORLD) - set(OPS)
+    assert not tooldocs.READ_ONLY & MUTATING
+
+
+@pytest.mark.parametrize('name, read_only, open_world', [
+    ('cmp_sections', True, False), ('track_set', False, False), ('hub_say', False, True), ('chat_read', True, True)])
+def test_the_tools_carry_their_hints(name, read_only, open_world):
+    from ismail.mcp_server import build
+    a = asyncio.run(build([name]).list_tools())[0].to_mcp_tool().annotations
+    assert (a.readOnlyHint, a.openWorldHint) == (read_only, open_world)
