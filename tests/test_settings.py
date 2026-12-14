@@ -321,6 +321,7 @@ def test_set_coerces_types(cfg):
     ('phone.keep_master', 'maybe', 'true or false'),
     ('speak', 'localhost:8765', 'http://'),
     ('mcp.roles', ['dj', 'nobody'], 'unknown nobody'),
+    ('mcp.tools', 'some', 'one of: core, all'),
     ('songs', '', 'a path'),
 ])
 def test_set_refuses_a_bad_value_and_changes_nothing(cfg, key, value, says):
@@ -440,7 +441,7 @@ def _mcp(argv, monkeypatch):
     from ismail import mcp_server as M
     served = {}
     monkeypatch.setattr(M, 'serve_only', lambda names, how: served.update(names=names, how=how))
-    monkeypatch.setattr(M, 'build', lambda names: type('Srv', (), {'run': lambda self, **kw: None})())
+    monkeypatch.setattr(M, 'build', lambda names=None, start=None: type('Srv', (), {'run': lambda self, **kw: None})())
     monkeypatch.setattr(M.mcp, 'run', lambda **kw: None)
     M.main(argv)
     return served

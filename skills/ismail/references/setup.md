@@ -140,14 +140,16 @@ above, so one restart covers both.
 
 Everything a person might point ismail at is a setting: where songs live (`songs`), the `ffmpeg`, `blender` and
 `browser` programs when they are not where ismail looks, the live master's levels (`live.trim_db`, `live.cap_db`),
-the phone, stage and listening folders, and the MCP server's tool list (`mcp.roles`). `config_get()` lists them
-with their values and where each value comes from; `config_get('songs')` explains one; `config_set('ffmpeg',
-'C:/tools/ffmpeg/bin/ffmpeg.exe')` checks the value, keeps it in `~/.ismail/config.json` and says whether it applies
-at once or after a restart; `config_unset(key)` returns it to the default. From a shell:
-`python -m ismail config_get`, `python -m ismail config_set key=ffmpeg value=<path>`. A value set the old way, in
-the process that runs ismail, wins over the file: `config_get` marks it, and `config_set` says so. The file is
-JSON, so a Windows path written by hand takes forward slashes (`"D:/music"`) or doubled backslashes; when it does
-not read, every config reply names the line and column, and `config_set` leaves it alone until it is fixed.
+the phone, stage and listening folders, and the MCP server's tool list (`mcp.tools`: `core` starts each session with
+about 30 tools and adds the others as `ops_find` finds them, `all` lists every tool from the start; `mcp.roles`
+serves only some roles' tools). `config_get()` lists them with their values and where each value comes from;
+`config_get('songs')` explains one; `config_set('ffmpeg', 'C:/tools/ffmpeg/bin/ffmpeg.exe')` checks the value, keeps
+it in `~/.ismail/config.json` and says whether it applies at once or after a restart; `config_unset(key)` returns it
+to the default. From a shell: `python -m ismail config_get`, `python -m ismail config_set key=ffmpeg value=<path>`.
+A value set the old way, in the process that runs ismail, wins over the file: `config_get` marks it, and
+`config_set` says so. The file is JSON, so a Windows path written by hand takes forward slashes (`"D:/music"`) or
+doubled backslashes; when it does not read, every config reply names the line and column, and `config_set` leaves it
+alone until it is fixed.
 
 ## 4. Prove it works, from their side
 

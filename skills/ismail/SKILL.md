@@ -186,7 +186,7 @@ nudges you, follow it.
 | when | reach for |
 |---|---|
 | a task starts, and after every compaction | `guide`; the song's `PROGRESS.md` and `HANDOFF.md` |
-| you are not sure which tool fits, or you work in one role (voice, sound, DJ, stage, film) | `ops_find(need='<what you want, in plain words>')`; `ops_find(role=...)` lists the tools your role reaches for first. It reads each tool's own description, so it is never out of date |
+| you are not sure which tool fits, or you work in one role (voice, sound, DJ, stage, film) | `ops_find(need='<what you want, in plain words>')`; `ops_find(role=...)` lists the tools your role reaches for first. It reads each tool's own description, so it is never out of date. Your tool list starts with about 30 tools; the tools `ops_find` lists are added to it, and `ops_call(op, args)` calls any tool by name if your list does not grow |
 | a new person, or a new song with no reference | `sketch` (two or three contrasting sketches in minutes), then `sketch_keep` the one they pick |
 | a number, a cause, a fact about the reference, a reading of their words | the check that backs it before you act (Non-negotiables, "A guess until one check backs it") |
 | what instruments exist, whether there is one for a family (an organ, a sax, a drum machine), which passed a blind test | `kit` (`kit(family=...)` for one family and its open gaps, `kit(voice=...)` for one voice in full); the same data as a page: `docs/KIT.md` |
