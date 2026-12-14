@@ -59,14 +59,19 @@ def _line(g):
 
 @op()
 def grant_check(ask: str, sender: str = None) -> str:
-    """Before an ask reaches the person (a NEEDS NATE line, a phone or VR question, a message), test it against
-    their standing grants and routes. Returns one of:
+    """Test an ask against the person's standing grants and routes before it reaches them (a NEEDS NATE line, a
+    phone or VR question, a message). Reads only; grant_list shows the entries it tests against. Returns one of:
     'act: ...'   a grant covers it and it is yours: do it, then say what you did; leave it off NEEDS NATE;
     'send: ...'  it belongs to another agent (it acts on it, or answers that kind of question): send it there;
     'ask: ...'   nothing covers it, or it names something always asked (public, money, accounts, deleting, or
                  what only their senses answer: an exam, a listen, a headset test).
-    sender: your name as the team knows you (an entry with an owner is yours or someone else's). Phone and stage
-    asks run the same test themselves."""
+    Phone and stage asks run the same test themselves.
+
+    Args:
+        ask: the words you would put to the person.
+        sender: your name as the team knows you: an entry you own is yours to act on, another owner's comes back
+            as 'send'.
+    """
     if not str(ask or '').strip():
         raise OpError("ask: the words you would put to the person")
     a = guards.assess(ask, True, sender)
@@ -89,7 +94,10 @@ def grant_check(ask: str, sender: str = None) -> str:
 
 @op()
 def grant_list() -> str:
-    """The person's standing grants and routes, one per line, with where the file is and what is always asked."""
+    """List the person's standing grants and routes, one per line (id, date, kind, owner, source, what it says, its
+    keywords), with where the file is and what is always asked whatever a grant says. Reads only. Reach for it to
+    see what is already granted or who owns a kind of question; grant_check tests one ask, grant_add and grant_drop
+    change the list."""
     p, data = _read()
     rows = [g for g in data if isinstance(g, dict)]
     head = f"{len(rows)} in {p}" if rows else f"none yet ({p} is missing or empty): grant_add writes one"
@@ -101,14 +109,24 @@ def grant_list() -> str:
 @op(mutates=True)
 def grant_add(says: str, keywords: list, source: str, owner: str = None, kind: str = 'grant', topic: str = None,
               id: str = None, date: str = None, context: list = None) -> str:
-    """Record a standing grant (the person said yes to a kind of step: kind='grant', its owner acts without asking)
-    or a route (a kind of question belongs to an agent: kind='route', owner required, asks go to it, not to the
-    person). says: the grant in a few plain words. keywords: whole words or phrases that mark an ask it covers
-    (['merge', 'merging']); a word that would match any ask ('yes', 'go') is refused. source: where the person
-    said it: a decision id ('D-150' or 'hq:D-150'), a phone note ('n5737'), a VR note ('vr:<scene>:<id>'), their
-    words ('chat: <exact words>') or a memory file ('memory: <name>'). Public, money, accounts and deleting cannot
-    be granted. context: words of which at least one must also be in the ask for the entry to match (['room',
-    'stage'] keeps a room-edit grant off a site deploy that shares a keyword). id: default the next G<n>."""
+    """Record a standing grant (the person said yes to a kind of step; its owner acts without asking) or a route (a
+    kind of question belongs to an agent; asks go to it, not to the person) in the person's grants file. Public,
+    money, accounts and deleting cannot be granted. Phone and stage asks it covers are refused from then on.
+
+    Args:
+        says: the grant in a few plain words ('merge reviewed pull requests on green').
+        keywords: whole words or phrases that mark an ask it covers (['merge', 'merging']); a word that would match
+            any ask ('yes', 'go') or under 3 letters is refused.
+        source: where the person said it: 'D-150' or 'hq:D-150', a phone note 'n5737', 'vr:<scene>:<id>',
+            'chat: <their exact words>' or 'memory: <file name>'.
+        owner: the agent the entry belongs to (required for a route); default none: whoever asks may act.
+        kind: 'grant' (the owner acts without asking) or 'route' (the owner answers instead of the person).
+        topic: a short label; default the first 40 characters of says.
+        id: the entry's id; default the next G<n>. An id already in the file is refused.
+        date: the date the person said it (YYYY-MM-DD); default today.
+        context: words of which at least one must also be in the ask (['room', 'stage'] keeps a room-edit grant
+            off a site deploy that shares a keyword); default none needed.
+    """
     says = str(says or '').strip()
     if not says:
         raise OpError("says: the grant in a few plain words, e.g. 'merge reviewed pull requests on green'")
@@ -160,8 +178,13 @@ def grant_add(says: str, keywords: list, source: str, owner: str = None, kind: s
 
 @op(mutates=True)
 def grant_drop(id: str, why: str) -> str:
-    """Take a grant or route out (the person withdrew it, or it was wrong). why is required; the entry and the
-    reason are kept in grants_dropped.jsonl beside the file."""
+    """Remove one grant or route from the person's grants file (they withdrew it, or it was wrong). The entry and
+    the reason are kept in grants_dropped.jsonl beside the file.
+
+    Args:
+        id: the entry's id (grant_list shows them), e.g. 'G3'.
+        why: required: the reason it goes (the person's words, or what was wrong).
+    """
     if not str(why or '').strip():
         raise OpError("why: the reason it goes (the person's words, or what was wrong); it is logged with the entry")
     p, data = _read()

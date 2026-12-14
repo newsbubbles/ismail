@@ -63,16 +63,27 @@ def _window_hint(ya, yb, a_cut, b_cut):
 @op()
 def sound_compare(project: str, a: str, b: str, a_window: list = None, b_window: list = None, a_span: list = None,
                   b_span: list = None, fmin: float = 25.0, fmax: float = 16000.0, fit_score: bool = False) -> str:
-    """A/B two sounds: 1/3-octave bands side by side (with << >> where A is >6 dB off), envelope from onset,
-    centroid, stereo width, and one distance number. a/b are sources ('sound:<name>', 'ref:drums', 'track:x',
-    ...); window=[t0, t1] seconds or span=[start_bar, end_bar] (fractional) selects a slice. Reach for it when one
-    part or one hit does not sound like the reference or the genre (a snare that sounds dated, a lead that does not
-    sit like the record's): yours against theirs, on the window where it plays. Score the window, not the file:
-    the envelope and every statistic over time count all of each sound, so a render or stem that runs past what
-    the person hears (its release tail) reads apart from the clip they heard; the reply says when the lengths or
-    tails differ and no window was given, and warns of any band more than 20 dB apart (text only). The distance is
-    the number it has always been, so scores across rounds compare; fit_score=True scores the way instrument_fit
-    does instead (each dB a band is past 20 dB off adds 0.15, the 25 Hz band counts for fmin=25)."""
+    """Compare two sounds A/B: 1/3-octave bands side by side (with << >> where A is >6 dB off), envelope from
+    onset, centroid, stereo width, and one distance number. Reads only. Reach for it when one part or one hit does
+    not sound like the reference or the genre (a snare that sounds dated, a lead that does not sit like the
+    record's): yours against theirs, on the window where it plays; cmp_run compares whole songs bar by bar.
+    Score the window, not the file: the envelope and every statistic over time count all of each sound, so a
+    render or stem that runs past what the person hears (its release tail) reads apart from the clip they heard;
+    the reply says when the lengths or tails differ and no window was given, and warns of any band more than 20 dB
+    apart (text only). The distance is the number it has always been, so scores across rounds compare.
+
+    Args:
+        a: the A sound: render, ref, ref:<stem>, track:<name>, sound:<name> or a file path.
+        b: the B sound, as a.
+        a_window: [t0, t1] seconds of A to score; default all of it.
+        b_window: [t0, t1] seconds of B to score; default all of it.
+        a_span: [start_bar, end_bar] song bars of A (fractional OK); overrides a_window.
+        b_span: [start_bar, end_bar] song bars of B (fractional OK); overrides b_window.
+        fmin: lowest band compared, Hz.
+        fmax: highest band compared, Hz.
+        fit_score: True scores the way instrument_fit does (each dB a band is past 20 dB off adds 0.15, the 25 Hz
+            band counts for fmin=25).
+    """
     P = _load(project)
     ya, yb = _audio(P, a, a_window, a_span), _audio(P, b, b_window, b_span)
     da, db = SD.descriptor(ya), SD.descriptor(yb)
@@ -87,15 +98,29 @@ def instrument_fit(project: str, target: str, instrument, params: dict, notes: s
                    length_sec: float = None, fx: list = None, iters: int = 80, save_as: str = None,
                    apply_to_track: str = None, target_window: list = None, seed: int = 0, fmin: float = 25.0,
                    fmax: float = 16000.0, wait: str = '10m') -> str:
-    """Search instrument parameters so its sound matches a target (spectrum + envelope + width; a band more than
-    20 dB off costs extra and the reply warns of it).
-    target: a source like 'sound:refsnare' (cut one first with sound_import); instrument: dict, 'preset:x' or
-    'track:<name>' (start from that track's instrument); params: {"path": [lo, hi]} e.g. {"tone_hz": [100, 250],
-    "filter.cutoff": [300, 8000], "oscs.0.detune": [0, 40]}; notes: what to play (beats at project tempo; use the
-    target's pitch); fmin/fmax restrict the spectral match to a range (e.g. ignore kick bleed below 70 Hz). Saves the result as sound save_as and/or sets it on apply_to_track.
-    wait: when the machine is busy, stand in line this long ('10m' default, '0' refuses at once), as render does.
-    Reach for it when a drum or a sound must have the genre's or the reference's character (a snare, kick or bass
-    that sounds dated or generic): fit it to a hit from analyze_kit's components or sound_extract."""
+    """Search instrument parameters so its sound alone matches a target sound (spectrum + envelope + width; a band
+    more than 20 dB off costs extra and the reply warns of it). Saves the result as a sound and/or sets it on a
+    track. Reach for it when a drum or a sound must have the genre's or the reference's character (a snare, kick or
+    bass that sounds dated or generic): fit it to a hit from analyze_kit's components or sound_extract. track_fit
+    tunes a track in the mix against the reference stem instead.
+
+    Args:
+        target: the sound to match, e.g. 'sound:refsnare' (cut one first with sound_import or sound_extract).
+        instrument: the starting instrument: a dict, 'preset:<name>' or 'track:<name>' (that track's instrument).
+        params: {path: [lo, hi]} to search, e.g. {"filter.cutoff": [300, 8000], "oscs.0.detune": [0, 40]};
+            'fx.<i>.<param>' indexes the fx list.
+        notes: what to play, notes_write text (beats at the project tempo); use the target's pitch.
+        length_sec: seconds rendered per try; default the target's length or the notes plus 0.3 s, the longer.
+        fx: an fx chain rendered after the instrument while fitting; default none.
+        iters: how many renders the search tries.
+        save_as: a sound bank name for the fitted render; default not saved.
+        apply_to_track: a track to set the fitted instrument on (its fx chain is left unchanged); default none.
+        target_window: [t0, t1] seconds of the target to match; default all of it.
+        seed: random seed of the search.
+        fmin: lowest frequency matched, Hz (e.g. 70 ignores kick bleed).
+        fmax: highest frequency matched, Hz.
+        wait: when the machine is busy, stand in line this long ('10m', '0' refuses at once), as render does.
+    """
     P = _load(project)
     if isinstance(instrument, str) and instrument.startswith('track:'):
         base = P.track(instrument[6:]).get('instrument')
@@ -168,14 +193,26 @@ def instrument_fit(project: str, target: str, instrument, params: dict, notes: s
 def sound_extract(project: str, name: str, source: str, bars: list, step: int, steps_per_bar: int = 16,
                   length_sec: float = 0.4, which: str = 'all', pre_ms: float = 5.0, normalize: bool = True,
                   every: int = 1) -> str:
-    """Build a clean one-shot of a repeated event by averaging every occurrence at grid position `step`
-    (0-based within the bar, 16ths by default) over bars [a, b] (which='all'|'odd'|'even'; every=8 takes bars
-    a, a+8, a+16... i.e. the same position of an 8-bar loop), aligned by
-    cross-correlation. Sounds that repeat identically (drum samples, stabs) add up; everything else averages down.
-    Reports how consistent the occurrences were. Reach for it when a drum in your song sounds dated or generic and
-    the genre's own hit is in a reference: extract it (from analyze_kit's component wav, not the full drum stem,
-    which carries the kick) and fit your sound to it. The extracted hit is a target, not a part: it plays
-    in the song only when the user asked for samples."""
+    """Build a clean one-shot of a repeated event into the sound bank by averaging every occurrence at one grid
+    position over a span of bars, aligned by cross-correlation. Sounds that repeat identically (drum samples,
+    stabs) add up; everything else averages down. Reports how consistent the occurrences were. Reach for it when a
+    drum in your song sounds dated or generic and the genre's own hit is in a reference: extract it (from
+    analyze_kit's component wav, not the full drum stem, which carries the kick) and fit your sound to it
+    (instrument_fit). The extracted hit is a target, not a part: it plays in the song
+    only when the user asked for samples.
+
+    Args:
+        name: the sound bank name to save it as.
+        source: audio to cut from: render, ref, ref:<stem>, track:<name>, sound:<name> or a file path.
+        bars: [a, b] inclusive song bars to take occurrences from; needs at least 2.
+        step: the event's grid position within the bar, 0-based, in steps_per_bar units.
+        steps_per_bar: grid resolution of step (16 = 16ths).
+        length_sec: length of the one-shot, seconds.
+        which: 'all', 'odd' or 'even' bars.
+        pre_ms: milliseconds kept before the step.
+        normalize: True scales the peak to -1 dBFS.
+        every: take every Nth bar from a (8 = the same position of an 8-bar loop).
+    """
     P = _load(project)
     path, g = P.source(source, bars)
     y, sr = sf.read(path, dtype='float64', always_2d=True)
@@ -278,17 +315,26 @@ def _tts(text, voice, rate, tmp_base):
 @op(mutates=True)
 def sound_speak(project: str, name: str, text: str, voice: str = None, rate: int = 0, normalize: bool = True,
                 rhythm: str = None, bpm: float = None) -> str:
-    """Text-to-speech into the sound bank with the OS's own engine: Windows SAPI (voices like David, Zira; the
-    default is David), macOS `say` (Alex, Samantha ...), Linux espeak-ng (en-us, en-gb ...). A voice the engine
-    doesn't have falls back to its default. rate -10..10. Use as a vocoder modulator (vocoder fx,
-    modulator='sound:<name>' or a muted track holding it as audio clips), a sampler source, or an audio clip.
-    On Windows the engine's own word and phone timings are saved next to the sound (sounds/<name>.timings.json);
-    other systems give no timings. Reach for rhythm= when spoken words must land on the beat (a narrator, a chopped
-    vocal line): rhythm='night 0; shift 2; engineer 12 14 16' gives each word one 16th position per syllable
-    (counted from the line's beat 1, negative before it; '-' skips a syllable; one position keeps the word whole),
-    and each syllable is cut where the next one starts and set on its 16th at bpm (default the project's). The
-    sound then starts on its first syllable's slot; the reply says where to place it. Windows SAPI only (the
-    timings come from its events; built in a song and proven there)."""
+    """Speak text into the sound bank with the OS's own text-to-speech engine: Windows SAPI, macOS `say`, Linux
+    espeak-ng. Use as a vocoder modulator (vocoder fx, modulator='sound:<name>' or a muted track holding it as
+    audio clips), a sampler source, or an audio clip. On Windows the engine's own word and phone timings are saved
+    next to the sound (sounds/<name>.timings.json); other systems give no timings. Reach for rhythm= when spoken
+    words must land on the beat (a narrator, a chopped vocal line): rhythm='night 0; shift 2; engineer 12 14 16'
+    gives each word one 16th position per syllable (counted from the line's beat 1, negative before it; '-' skips a
+    syllable; one position keeps the word whole), and each syllable is cut where the next one starts and set on its
+    16th at bpm. The sound then starts on its first syllable's slot; the reply says where to place it. Windows SAPI
+    only (the timings come from its events; built in a song and proven there).
+
+    Args:
+        name: the sound bank name to save it as.
+        text: the words to speak.
+        voice: an engine voice: David, Zira (Windows), Alex, Samantha (macOS), en-us, en-gb (espeak); default
+            the engine's default (David on Windows). An unknown voice falls back to the default.
+        rate: speaking speed, -10 (slow) to 10 (fast); 0 is normal.
+        normalize: True scales the peak to -1 dBFS.
+        rhythm: 16th positions per word's syllables (see above); default none, the line as spoken.
+        bpm: the tempo rhythm= places syllables at; default the project's.
+    """
     import tempfile
     import os
     import sys
@@ -385,12 +431,22 @@ def _set_deep(d, path, v):
 @heavy()
 def track_fit(project: str, track: str, params: dict, bars: list, iters: int = 30, apply: bool = False,
               seed: int = 0, wait: str = '10m') -> str:
-    """Tune a track IN CONTEXT: render the track's whole stem group (stem_map) over bars [a, b] and score it against
-    the same window of the reference stem with the perceptual (CLAP) metric plus band levels. params:
-    {path: [lo, hi]} with 'inst.<param path>' (inst.filter.cutoff, inst.oscs.0.detune ...), 'fx.<i>.<param>',
-    'volume_db' or 'pan'. 8-16 bars and 20-40 iterations is a good budget (each iteration renders the window).
-    apply=True writes the best values into the track. wait: when the machine is busy, stand in line this long
-    ('10m' default, '0' refuses at once), as render does."""
+    """Tune one track IN CONTEXT: search its parameters while rendering the track's whole stem group (stem_map)
+    over a window of bars and scoring it against the same window of the reference stem with the perceptual (CLAP)
+    metric plus band levels. 8-16 bars and 20-40 iterations is a good budget (each iteration renders the window).
+    Changes the track only with apply=True. instrument_fit matches a sound alone to a target hit; eq_match only
+    sets an EQ and the fader, without a search.
+
+    Args:
+        track: the track to tune; it must be in the stem map.
+        params: {path: [lo, hi]} with 'inst.<param path>' (inst.filter.cutoff, inst.oscs.0.detune ...),
+            'fx.<i>.<param>', 'volume_db' or 'pan'.
+        bars: [a, b] inclusive song bars, at most 24.
+        iters: how many renders the search tries.
+        apply: True writes the best values into the track when they beat the current settings.
+        seed: random seed of the search.
+        wait: when the machine is busy, stand in line this long ('10m', '0' refuses at once), as render does.
+    """
     from . import trackfit as TF
     from .api_cmp import ref_stems
     P = _load(project)
@@ -429,11 +485,19 @@ def track_fit(project: str, track: str, params: dict, bars: list, iters: int = 3
 @op(mutates=True)
 def eq_match(project: str, track: str, bars: list, max_db: float = 12.0, apply: bool = True,
              level: bool = True) -> str:
-    """Match a track's long-term spectrum to the reference stem over bars [a, b]: renders the track's stem group
-    (stem_map), compares 1/3-octave levels with the same window of the reference stem, and writes a peaking EQ
-    at octave centres (63 Hz .. 16 kHz, gains clipped to +-max_db) as the track's fx 0 (replacing an earlier
-    eq_match EQ), plus the level difference on the fader when level=True. Best where that track dominates its
-    stem in the window (e.g. a pad in an intro)."""
+    """Set an EQ on one track so its long-term spectrum matches the reference stem over a window of bars: renders
+    the track's stem group (stem_map), compares 1/3-octave levels with the same window of the reference stem, and
+    writes a peaking EQ at octave centres (63 Hz .. 16 kHz) as the track's fx 0 (replacing an earlier eq_match EQ;
+    the track's fx automation indices shift by one). Best where that track dominates its stem in the window (e.g.
+    a pad in an intro). One measurement, no search; track_fit searches any parameter against the stem.
+
+    Args:
+        track: the track to match; it must be in the stem map.
+        bars: [a, b] inclusive song bars to measure.
+        max_db: largest boost or cut per band, dB.
+        apply: True writes the EQ (and fader); False only reports the gains.
+        level: True also moves the fader by the level difference (at most 24 dB).
+    """
     from .api_cmp import ref_stems
     from .render import Renderer
     P = _load(project)
@@ -513,18 +577,24 @@ def _pitch_of(name):
 def mimic_measure(project: str, name: str, notes: list = None, folder: str = None, kind: str = 'auto',
                   vel: float = 0.7, check: bool = True, defaults: dict = None, no_top: bool = False) -> str:
     """Measure an instrument from recorded notes into a mimic profile (<project>/voices/<name>.mimic.json), then
-    use it as {"type": "mimic", "profile": "<name>"}. notes: [[source, pitch], ...] or [[source, pitch, vel,
-    [t0, t1]]] where source is 'sound:<name>', 'ref', 'ref:<stem>' or a path, pitch like 'A4', vel 0..1 (how hard
-    it was played; default `vel`), [t0, t1] seconds to cut one note out of a longer file. folder: a directory of
-    one-note files named by pitch (A4.wav, Fs3.mp3, C#5.flac) instead of notes. One note per file or window,
-    isolated, a few across the range; two dynamics of the same pitch teach velocity. kind: auto | sustained
-    (bowed, blown, sung) | decaying (plucked, struck). check=True rebuilds every measured note from the OTHER
-    notes and reports how close it lands (leave-one-out), the honest estimate for pitches you did not record.
-    defaults: mimic params stored in the profile and used unless a track overrides them, e.g. the open strings of a
-    bowed instrument {"strings": ["G3", "D4", "A4", "E5"]} (instrument_help(type='mimic') lists them). Each recording is
-    checked first for capture faults that would be learned as the instrument's sound (peaks flattened by a browser
-    mic or a limiter, nothing above 8 kHz from a Bluetooth mic); no_top=True says the instrument has no top, so a
-    missing top is not a fault."""
+    use it as {"type": "mimic", "profile": "<name>"}. One note per file or window, isolated, a few across the
+    range; two dynamics of the same pitch teach velocity. Each recording is checked first for capture faults that
+    would be learned as the instrument's sound (peaks flattened by a browser mic or a limiter, nothing above 8 kHz
+    from a Bluetooth mic).
+
+    Args:
+        name: the profile name; writes voices/<name>.mimic.json, replacing one of that name.
+        notes: [[source, pitch], ...] or [[source, pitch, vel, [t0, t1]]]: source 'sound:<name>', 'ref',
+            'ref:<stem>' or a path, pitch like 'A4', vel 0..1 how hard it was played, [t0, t1] seconds to cut.
+        folder: instead of notes, a directory of one-note files named by pitch (A4.wav, Fs3.mp3, C#5.flac).
+        kind: auto, sustained (bowed, blown, sung) or decaying (plucked, struck).
+        vel: velocity 0..1 for notes that give none.
+        check: True rebuilds every note from the OTHER notes and reports how close it lands (leave-one-out, 3+
+            notes), the honest estimate for pitches you did not record.
+        defaults: mimic params stored in the profile, used unless a track overrides them, e.g. {"strings": ["G3",
+            "D4", "A4", "E5"]} (instrument_help(type='mimic') lists them).
+        no_top: True says the instrument has no top, so a missing top is not a capture fault.
+    """
     import glob as _glob
     import librosa
     from . import mimic
@@ -643,11 +713,21 @@ def _audio_note(ys, measured, n):
 @op()
 def sound_autotune(path: str, key: str = 'C', scale: str = 'chromatic', notes: list = None, speed_ms: float = 20.0,
                    amount: float = 1.0, formant: float = 0.0, out: str = None) -> str:
-    """Auto-tune a recorded voice file (a phone voice note, a mic take, a stem): its pitch moved onto key + scale, or
-    onto notes = [[start_s, midi_pitch, dur_s], ...] (times from the file's start), its character kept (WORLD; needs
-    pyworld). speed_ms is the retune speed: 0 = the hard robotic snap, 20-60 firm, 100+ keeps vibrato and scoops.
-    formant = semitones to move the voice's character without its pitch. Writes a new wav next to the take (or
-    out=) and never overwrites; the same as the autotune effect on a track (fx_help type='autotune')."""
+    """Tune a recorded voice file (a phone voice note, a mic take, a stem): its pitch moved onto key + scale, or
+    onto given notes, its character kept (WORLD; needs pyworld). Writes a new wav and never overwrites; works on a
+    file, not a project. The same as the autotune effect on a track (fx_help type='autotune').
+
+    Args:
+        path: the voice file (wav, flac; webm, ogg, m4a need ffmpeg).
+        key: the scale's root, e.g. 'C', 'F#'.
+        scale: chromatic, major, minor, harmonic_minor, dorian, mixolydian, phrygian, pentatonic,
+            minor_pentatonic, blues, or a list of semitones from key.
+        notes: [[start_s, midi_pitch, dur_s], ...] (times from the file's start) to follow: while one sounds the voice goes to it (moved by octaves), between them to key/scale.
+        speed_ms: retune speed: 0 = the hard robotic snap, 20-60 firm, 100+ keeps vibrato and scoops.
+        amount: how far toward the target pitch, 0..1 (1 = all the way).
+        formant: semitones to move the voice's character without its pitch.
+        out: the new file's path; default <path>_tuned.wav beside the take (numbered if taken). Must not exist.
+    """
     from . import tune
     if not os.path.exists(path):
         raise OpError(f"no such file {path!r}")
@@ -695,20 +775,33 @@ def master_cue(source: str, start_s: float = 0.0, end_s: float = None, lufs: flo
                sr: int = 48000, out: str = None, fade_in_s: float = 0.0, fade_out_s: float = 0.4,
                mp3_margin_db: float = 0.0, tp_catch: bool = True, mp3: bool = False,
                mp3_catch_db: float = 1.2) -> str:
-    """Master a finished cue (a teaser, a stinger, a song for posting) for delivery: cut source to start_s..end_s
-    (seconds; end_s=None keeps the rest), fade the ends (cos^2; 0.4 s out by default), resample to sr, then ONE fixed
-    gain to `lufs` integrated (BS.1770). Only if that gain puts the true peak (4x oversampled) over the ceiling does a
-    lookahead peak limiter take the excess, and its gain reduction is reported; then a true-peak catch (4x
-    oversampled, +-1.5 ms lookahead, 25 ms release, no re-gain after it) takes whatever the limiter left, so the wav
-    ends at or under `tp`. With the catch the limiter gets up to 6 rounds, each aiming lower by what the last re-gain
-    put over. mp3=True also writes a 320k mp3 beside the wav, made from a copy caught again at tp - mp3_catch_db (a
-    320k encode lands up to 1.25 dB over its wav, so 1.2 keeps it under `tp`); only the mp3 gets that catch, the wav
-    keeps its loudness, and the decoded mp3's true peak is reported. mp3_margin_db lowers the wav's own ceiling to
-    tp - mp3_margin_db (0 by default). tp_catch=False is the master from before (3 plain rounds, no catch). Never a
-    dynamic loudness ride (ffmpeg loudnorm falls back to one on some files). Writes 24-bit wav to out= (default
-    <source>_master.wav beside it, the mp3 as <out>.mp3); a file already there is moved to old/ beside it first,
-    never overwritten. -16 LUFS / -1 dBTP suits most platforms; -14 / -1 for a louder stream. Read the report
-    before anyone listens: it is the measurement line for the round."""
+    """Master a finished cue (a teaser, a stinger, a song for posting) for delivery: cut the source file, fade the
+    ends (cos^2), resample, then ONE fixed gain to `lufs` integrated (BS.1770). Only if that gain puts the true
+    peak (4x oversampled) over the ceiling does a lookahead peak limiter take the excess, and its gain reduction is
+    reported; then a true-peak catch (4x oversampled, +-1.5 ms lookahead, 25 ms release, no re-gain after it) takes
+    whatever the limiter left, so the wav ends at or under `tp`. With the catch the limiter gets up to 6 rounds,
+    each aiming lower by what the last re-gain put over. With mp3=True only the mp3 gets the extra catch (a 320k
+    encode lands up to 1.25 dB over its wav); the wav keeps its loudness, and the decoded mp3's true peak is
+    reported. Never a dynamic loudness ride (ffmpeg loudnorm falls back to one on some files). Writes 24-bit wav;
+    a file already at out is moved to old/ beside it first, never overwritten. Works on a file, not a project.
+    -16 LUFS / -1 dBTP suits most platforms; -14 / -1 for a louder stream. Read the report before anyone listens:
+    it is the measurement line for the round.
+
+    Args:
+        source: full path of the rendered cue (wav or flac).
+        start_s: where the cut starts, seconds into the source.
+        end_s: where the cut ends, seconds; default the end of the source.
+        lufs: integrated loudness target, -40 to -5.
+        tp: true-peak ceiling, dBTP, at most 0.
+        sr: output sample rate, Hz.
+        out: the wav's path; default <source>_master.wav beside it (the mp3 as <out>.mp3).
+        fade_in_s: fade-in length, seconds.
+        fade_out_s: fade-out length, seconds.
+        mp3_margin_db: lowers the wav's own ceiling to tp - mp3_margin_db, 0 to 3.
+        tp_catch: False is the master from before (3 plain rounds, no catch).
+        mp3: True also writes a 320k mp3 beside the wav (needs ffmpeg).
+        mp3_catch_db: the mp3 is made from a copy caught at tp - this, 0 to 3; 1.2 keeps it under tp.
+    """
     import shutil
     import time
     from . import master as M

@@ -323,15 +323,25 @@ def _check_voices(spec, P):
 def project_new(project: str, bpm: float, length_bars: int, name: str = None, beats_per_bar: int = 4,
                 offset_sec: float = 0.0, reference: str = None, objective: str = None,
                 derived_from: str = None, master_limiter: bool = True) -> str:
-    """Create a new project directory. project: a bare song name ('my_song') makes it in the songs folder
-    (config_get('songs')), as <songs>/my_song/proj, the song layout with build.py beside proj/ (every op opens a bare
-    name there, or in the song's own folder for an older song with project.json there); a path ('./my_song', 'D:/elsewhere/my_song') is taken as
-    given. offset_sec = time of bar 1 (match a reference's grid with analyze_grid).
-    master_limiter: start the master chain with a safety limiter (-0.3 dB); False for a build that writes its
-    own master chain, so the default does not sit ahead of it.
-    objective: what this piece is for, in the person's words ("keep a listener asleep for 3 hours"); see project_set.
-    derived_from: the project this one is a version of; its objectives and lineage are carried over, so a derivative
-    keeps the intent it came from (intent provenance)."""
+    """Create a new song project (project.json and a sounds/ folder); refuses when one is already there. A bare song
+    name ('my_song') makes it in the songs folder (config_get('songs')), as <songs>/my_song/proj, the song layout with
+    build.py beside proj/ (every op opens a bare name there, or in the song's own folder for an older song with
+    project.json there); a path ('./my_song', 'D:/elsewhere/my_song') is taken as given. project_set changes these
+    settings later.
+
+    Args:
+        bpm: tempo in quarter-note beats per minute.
+        length_bars: song length in bars.
+        name: display name (and mp3 title tag); default the song folder's name.
+        beats_per_bar: beats per bar (default 4).
+        offset_sec: time of bar 1 in seconds; match a reference's grid with analyze_grid.
+        reference: an audio file this song is measured against (project_set(reference=) says more).
+        objective: what this piece is for, in the person's words ("keep a listener asleep for 3 hours"); see
+            project_set.
+        derived_from: the project this one is a version of; its objectives and lineage carry over (intent provenance).
+        master_limiter: start the master chain with a safety limiter (-0.3 dB); False for a build that writes its own
+            master chain, so the default does not sit ahead of it.
+    """
     root = os.path.abspath(project)
     if os.path.exists(os.path.join(root, 'project.json')):
         raise OpError(f"project already exists at {root}; use project_info / project_set")
@@ -365,7 +375,9 @@ def project_new(project: str, bpm: float, length_bars: int, name: str = None, be
 
 @op()
 def project_info(project: str) -> str:
-    """Summary of the whole project: grid, tracks (instrument, note count, bars used, fx), buses, master, sounds."""
+    """Show a summary of the whole project: grid, objective and lineage, reference, tracks (instrument, note count, bars
+    used, mixer, fx, flags), buses, master, sounds and sources. Reads only; notes_read and instrument_show give one
+    track's detail."""
     P = _load(project)
     d = P.d
     L = [f"{d['name']}: {d['bpm']} BPM, {d['beats_per_bar']}/4, {d['length_bars']} bars, bar 1 at {d['offset_sec']}s, "
@@ -435,17 +447,28 @@ def project_set(project: str, bpm: float = None, length_bars: int = None, offset
                 objective: str = None, objective_by: str = 'user', artist: str = None,
                 listen_pref: str = None) -> str:
     """Change project settings (tempo, length, bar 1, the reference, the objective, the artist tag, how they hear
-    drafts). Changing bpm keeps notes on the same beats (the song gets faster/slower).
-    reference: the recording this song is measured against, to match it or as inspiration; the reply says what to
-    run next. Reach for it when a reference arrives, even partway through a song, as a target or as inspiration.
-    listen_pref: the person's standing choice of how they hear a draft, in their words ("send every draft to my
-    phone", "just give me the file"); render's and sketch's "hear it" block follows it and says so. '' clears it.
-    artist: the artist tag render writes into its mp3s (default 'ismail'); '' writes no artist tag, for a copy
-    whose artist is added later, by hand.
-    reference_stems = a folder of already-separated stems (drums.wav, bass.wav, ...) for the reference.
-    objective: what the piece is for, in the words of whoever set it (objective_by, default 'user'): a sleep set's
-    might be "stay asleep", a cover's "sound like the 1970 record". Earlier objectives are kept as history;
-    project_info shows the current one, and every version made from this one carries them (derived_from)."""
+    drafts); only the arguments given change. Reach for it when a reference arrives, even partway through a song, as a
+    target or as inspiration. Earlier objectives are kept as history; project_info shows the current one, and every
+    version made from this one carries them (derived_from).
+
+    Args:
+        bpm: tempo; notes keep their beats, so the song gets faster or slower.
+        length_bars: song length in bars.
+        offset_sec: time of bar 1 in seconds (analyze_grid and align measure it).
+        reference: the recording this song is measured against, to match it or as inspiration; the reply says what to
+            run next.
+        tail_sec: seconds rendered after the last bar, for reverb and release tails (new projects: 2).
+        name: display name, also the title tag of render's mp3s.
+        reference_stems: a folder of already-separated stems (drums.wav, bass.wav, ...) for the reference; set reference
+            first.
+        objective: what the piece is for, in the words of whoever set it: a sleep set's "stay asleep", a cover's "sound
+            like the 1970 record".
+        objective_by: who set the objective (default 'user', the person).
+        artist: the artist tag render writes into its mp3s (default 'ismail'); '' writes none, for a copy whose artist
+            is added later, by hand.
+        listen_pref: their standing choice of how they hear a draft, in their words ("send every draft to my phone");
+            render's and sketch's "hear it" block follows it. '' clears it.
+    """
     P = _load(project)
     ch = []
     for k, v in (('bpm', bpm), ('length_bars', length_bars), ('offset_sec', offset_sec), ('tail_sec', tail_sec),
@@ -486,7 +509,13 @@ def project_set(project: str, bpm: float = None, length_bars: int = None, offset
 
 @op(mutates=True)
 def undo(project: str, steps: int = 1) -> str:
-    """Restore the project to its state `steps` mutations ago (every mutating op snapshots first)."""
+    """Restore the project to its state `steps` mutations ago (every mutating op snapshots project.json first; the last
+    100 are kept). Only project.json goes back: sounds and renders stay. The snapshots it steps back over are used up,
+    so an undo cannot be redone.
+
+    Args:
+        steps: how many mutations to go back (default 1).
+    """
     P = _load(project)
     hd = os.path.join(P.root, 'history')
     snaps = sorted(glob.glob(os.path.join(hd, '*.json')))
@@ -504,7 +533,16 @@ def undo(project: str, steps: int = 1) -> str:
 @op(mutates=True)
 def track_add(project: str, name: str, instrument=None, volume_db: float = 0.0, pan: float = 0.0,
               output: str = 'master') -> str:
-    """Add a track. instrument: a dict (see instrument_help) or 'preset:<name>' (see presets_list). None = audio-only track."""
+    """Add a track to the project. track_set and instrument_set change an existing one.
+
+    Args:
+        name: the new track's name, unique in the project.
+        instrument: a dict (instrument_help), 'preset:<name>' (presets_list), 'track:<name>' (a copy of that track's),
+            or None for an audio-only track.
+        volume_db: fader level in dB (0 = unity).
+        pan: stereo position, -1 left to 1 right.
+        output: where the track goes: 'master' (default) or a bus name (bus_add first).
+    """
     P = _load(project)
     if name in P.d['tracks']:
         raise OpError(f"track {name!r} exists; use track_set / instrument_set")
@@ -519,10 +557,22 @@ def track_add(project: str, name: str, instrument=None, volume_db: float = 0.0, 
 def track_set(project: str, track: str, volume_db: float = None, pan: float = None, mute: bool = None,
               solo: bool = None, output: str = None, sends: dict = None, rename: str = None,
               offset_ms: float = None) -> str:
-    """Mixer settings for a track. sends = {bus: level_db} (replaces all sends; {} removes). offset_ms moves every
-    sound of the track (notes and audio clips) off its beat, negative = earlier, e.g. -35 for a part whose attacks
-    come late; 0 removes it. Notes keep their beats (notes_read shows them on the grid); automation stays on the
-    song's time."""
+    """Set one track's mixer settings: level, pan, mute, solo, output, sends, name and timing offset; only the arguments
+    given change. Notes keep their beats under offset_ms (notes_read shows them on the grid); automation stays on the
+    song's time. instrument_set changes the sound; notes_transform(offset_ms=) nudges single notes.
+
+    Args:
+        track: the track to change.
+        volume_db: fader level in dB (0 = unity).
+        pan: stereo position, -1 left to 1 right.
+        mute: True silences the track; False plays it again.
+        solo: True plays only soloed tracks; False lifts it.
+        output: where the track goes: 'master' or a bus name (bus_add first).
+        sends: {bus: level_db}; replaces all sends, {} removes them.
+        rename: a new name; fx that name the track (sidechain, source, modulator, notes_from) and the stem map follow.
+        offset_ms: move every sound of the track (notes and audio clips) off its beat, negative = earlier (-35 for a
+            part whose attacks come late); at most 2000; 0 removes it.
+    """
     P = _load(project)
     tr = P.track(track)
     if offset_ms is not None:
@@ -562,7 +612,13 @@ def track_set(project: str, track: str, volume_db: float = None, pan: float = No
 
 @op(mutates=True)
 def track_remove(project: str, track: str) -> str:
-    """Delete a track (undo restores it)."""
+    """Delete one track with its notes, fx, automation and audio clips; undo restores it. Fx on other tracks that name
+    it (a sidechain, a duck source, notes_from) are not changed: fx_set or fx_remove them. track_set(mute=True) silences
+    a track without deleting it.
+
+    Args:
+        track: the track to delete.
+    """
     P = _load(project)
     P.track(track)
     del P.d['tracks'][track]
@@ -572,7 +628,14 @@ def track_remove(project: str, track: str) -> str:
 
 @op(mutates=True)
 def bus_add(project: str, name: str, fx: list = None, volume_db: float = 0.0) -> str:
-    """Add an effect-return bus (e.g. reverb). Route with track_set(sends={name: -12}) or track_set(output=name)."""
+    """Add an effect-return bus (e.g. reverb) to the project. Route with track_set(sends={name: -12}) or
+    track_set(output=name); fx_add(target='bus:<name>') adds effects later.
+
+    Args:
+        name: the bus name, unique among buses.
+        fx: its effect chain, a list of fx dicts as fx_add takes (fx_help); default empty.
+        volume_db: the bus fader in dB (0 = unity).
+    """
     P = _load(project)
     if name in P.d['buses']:
         raise OpError(f"bus {name!r} exists; use fx_add/fx_set with target='bus:{name}'")
@@ -590,13 +653,18 @@ def bus_add(project: str, name: str, fx: list = None, volume_db: float = 0.0) ->
 
 @op()
 def guide(project: str = None, first_answer: str = None, new_person: bool = False) -> str:
-    """Read this first: how to use this DAW as an agent (workflow, conventions, which tool for which question). For
-    a person who has made nothing with ismail yet it opens with how to run their first session. first_answer: the
-    person's first answer, verbatim; the reply is then only which words to use with them from now on (musician,
-    when they name an instrument they play, a style they trained in or reading music; otherwise plain words).
-    new_person=True: the person in front of you is new to ismail on a machine where someone else already made songs
-    ("I'm new", a friend at the owner's computer); the first session opens for them, and keeping their sketch
-    marks nothing for the machine's owner."""
+    """Read this first: how to use this DAW as an agent (workflow, conventions, which tool for which question). For a
+    person who has made nothing with ismail yet it opens with how to run their first session.
+
+    Args:
+        project: the song being made, once it has a folder (a guest's words are kept beside it).
+        first_answer: the person's first answer, verbatim; the reply is then only which words to use with them from now
+            on (musician, when they name an instrument they play, a style they trained in or reading music; else plain
+            words).
+        new_person: True when the person is new to ismail on a machine where someone else made songs ("I'm new", a
+            friend at the owner's computer): their first session opens, and keeping their sketch marks nothing for the
+            owner.
+    """
     from .guide import GUIDE, FIRST_SESSION, PLAIN_STEPS, vocabulary_text
     from . import sketch as SK
     if first_answer is not None:
@@ -660,10 +728,10 @@ def _install_info(pkg_dir=None):
 
 @op()
 def version() -> str:
-    """Which ismail this is: its version, and whether it runs from a source checkout (a clone of the repository: the
-    code is right there, at main or a branch) or from an installed release (PyPI, the Claude Code or Codex plugin:
-    read-only, never edit it). Reach for it before changing or reporting a problem in ismail itself, and when the
-    person asks what version they have. development.md, "Starting from an installed ismail", says what to do next."""
+    """Show which ismail this is: its version, and whether it runs from a source checkout (a clone of the repository:
+    the code is right there, at main or a branch) or from an installed release (PyPI, the Claude Code or Codex plugin:
+    read-only, never edit it). Reach for it before changing or reporting a problem in ismail itself, and when the person
+    asks what version they have. development.md, "Starting from an installed ismail", says what to do next."""
     ver, kind, where, git = _install_info()
     L = [f'ismail {ver}']
     if kind == 'checkout':
@@ -679,10 +747,14 @@ def version() -> str:
 
 @op()
 def playbook(page: str = None) -> str:
-    """The playbook: how to make music with ismail, its method and its rules (the ismail skill, the same text as
-    skills/ismail/SKILL.md in a clone). Read it before making anything if you did not load the ismail skill. page:
-    one of its reference pages by name ('live', 'mastering', 'recreate', ...), when the playbook names one; a wrong
-    name lists them. To keep it loaded as a skill: python -m ismail.playbook export <skills folder>."""
+    """Show the playbook: how to make music with ismail, its method and its rules (the ismail skill, the same text as
+    skills/ismail/SKILL.md in a clone). Read it before making anything if you did not load the ismail skill. To keep it
+    loaded as a skill: python -m ismail.playbook export <skills folder>.
+
+    Args:
+        page: one of its reference pages by name ('live', 'mastering', 'recreate', ...), when the playbook names one;
+            default the main page; a wrong name lists them.
+    """
     from . import playbook as PB
     try:
         return PB.read(page)
@@ -695,28 +767,40 @@ def playbook(page: str = None) -> str:
 def sketch(project: str, brief: str, base: str = None, n: int = None, styles: list = None, key: str = None,
            bpm: float = None, bars: int = None, progression: str | list = None, seed: int = 0,
            background: bool = True, wait: str = '2m') -> str:
-    """First sound for a new song, in one call: short sketches on the showcase voices, each a project in
-    <project>/sketches/<letter>-<label>/, rendered to mp3 (wav without ffmpeg). brief: the person's words. The brief
-    is read: a tempo ('90 BPM'), a key ('A minor'), a genre (trip-hop, house, jazz, rock, ambient, a church prelude or
-    hymn ...), gentle or soft words, instruments and a form (intro, groove, breakdown, return, fade) shape the
-    sketch; three readings come back (as asked, sparser, busier). Whatever has no voice yet is named first in the reply ("asked for Rhodes: ... grand_piano plays
-    its part"): tell the person. A brief naming no genre or instrument gets three contrasting styles (piano,
-    chamber, band). base='<version>' (or its letter): the next round, that sketch changed by the brief's words
-    ("slower, no guitar, add a pad", "a bit happier"): as asked, then the change taken further; n: how many
-    (default 3, or 2 with base). styles: force the fixed styles. key, bpm, bars,
-    progression ('i VI III VII' or chord names) override. Play each to the person, ask which is closest or what
-    each is missing, then sketch_keep(project, '<version>'). For a person on plain words it is different: play
-    version 1 at once (the rest are spares), offer the 2 or 3 everyday-word choices in SAY TO THE PERSON plus "or
-    tell me anything", and play each change new version first.
-    The first sketch comes back as soon as it is rendered and the others render in the background (background=
-    False waits for all): play the first while they land, and sketch_wait(project) says when they are ready. The
-    reply opens with SAY TO THE PERSON, written for them: read it out as it is. Every sketch is mixed (the tune
-    sits 4-6 LU over the rest: it rises at most 8 dB and the other parts come down for the rest, and the reply gives
-    the level measured in the final mix) and mastered for its style. Versions are numbered across rounds (a next round's
-    first is version 4 after three), so every number names one sketch. A next round (base=) keeps the person's
-    tune and chords and changes only what their words name; its reply names the version to play as "before".
-    wait: when the machine is busy, stand in line this long ('2m' default, '0' refuses at once). A bare number is
-    minutes: wait='10' is ten minutes; for seconds write wait='600s'."""
+    """Make a new song's first sound in one call: short sketches on the showcase voices, each a project in
+    <project>/sketches/<letter>-<label>/, rendered to mp3 (wav without ffmpeg). Three readings of the brief come back
+    (as asked, sparser, busier); a brief naming no genre or instrument gets three contrasting styles (piano, chamber,
+    band). Whatever has no voice yet is named first in the reply ("asked for Rhodes: ... grand_piano plays its part"):
+    tell the person. Every sketch is mixed (the tune sits 4-6 LU over the rest: it rises at most 8 dB and the other
+    parts come down for the rest, and the reply gives the level measured in the final mix) and mastered for its style.
+    Versions are numbered across rounds (a next round's first is version 4 after three), so every number names one
+    sketch; a next round's reply names the version to play as "before".
+
+    The reply opens with SAY TO THE PERSON, written for them: read it out as it is. Play each to the person, ask which
+    is closest or what each is missing, then sketch_keep(project, '<version>'). For a person on plain words it is
+    different: play version 1 at once (the rest are spares), offer the 2 or 3 everyday-word choices in SAY TO THE PERSON
+    plus "or tell me anything", and play each change new version first. The first sketch comes back as soon as it is
+    rendered and the others render in the background: play the first while they land, and sketch_wait(project) says when
+    they are ready.
+
+    Args:
+        brief: the person's words. A tempo ('90 BPM'), a key ('A minor'), a genre (trip-hop, house, jazz, rock, ambient,
+            a hymn ...), gentle or soft words, instruments and a form (intro, groove, breakdown, fade) shape it.
+        base: a version number or letter, for the next round: that sketch's tune and chords, changed only as the brief
+            says ("slower, no guitar, add a pad"), then with the change taken further.
+        n: how many sketches, 1 to 4 (default 3, or 2 with base).
+        styles: force fixed styles instead of reading the brief: one to four of piano, chamber, band (a list, or 'piano,
+            band').
+        key: a key that overrides the brief's, e.g. 'A minor'.
+        bpm: a tempo that overrides the brief's.
+        bars: each sketch's length in bars; default 4 per section of the form (a next round keeps the base's).
+        progression: chords that override the brief's: roman numerals ('i VI III VII') or chord names.
+        seed: a number that varies the written parts; another seed gives other tunes for the same brief.
+        background: True (default) returns once the first is rendered and renders the rest in the background; False
+            waits for all.
+        wait: when the machine is busy, stand in line this long ('2m' default, '0' refuses at once). A bare number is
+            minutes: wait='10' is ten minutes; for seconds write wait='600s'.
+    """
     import sys
     from . import sketch as SK
     from . import voices as V
@@ -940,9 +1024,14 @@ def sketch(project: str, brief: str, base: str = None, n: int = None, styles: li
 
 @op()
 def play_file(path: str) -> str:
-    """Open a sound file (a sketch, a version, a render) in the person's own music player, so they hear it and can
-    play it again: Windows its default app, macOS `open`, Linux `xdg-open`. Say first that it will play out loud,
-    and also give them the file as a link in your reply: a sound played once is easy to miss."""
+    """Open a sound file (a sketch, a version, a render) in the person's own music player, so they hear it and can play
+    it again: Windows its default app, macOS `open`, Linux `xdg-open`. Say first that it will play out loud, and also
+    give them the file as a link in your reply: a sound played once is easy to miss.
+
+    Args:
+        path: the file to open, as a sketch, sketch_wait or render reply names it; a relative path is from the working
+            folder.
+    """
     import subprocess
     import sys
     p = os.path.abspath(path)
@@ -961,18 +1050,22 @@ def play_file(path: str) -> str:
 
 @op()
 def samples_list() -> str:
-    """The sample sets some built-in voices play from (a sampled Rhodes, a sampled kit, a clean guitar): whether each
-    is on this machine, its size and its licence. A voice whose set is missing raises an error that says what to
-    fetch; sketch uses a stand-in and says so."""
+    """List the sample sets some built-in voices play from (a sampled Rhodes, a sampled kit, a clean guitar): whether
+    each is on this machine, its size and its licence. Reads only. A voice whose set is missing raises an error that
+    says what to fetch (samples_fetch); sketch uses a stand-in and says so."""
     from . import samples
     return samples.status() + f"\nstore: {samples.root()}"
 
 
 @op()
 def samples_fetch(name: str, path: str = None) -> str:
-    """Download a sample set into the store (~/.ismail/samples; the samples setting moves it), only after the person says
-    yes: tell them its size and licence first (samples_list shows both). path=<a folder that already holds the
-    set>: register it instead of downloading (nothing is copied)."""
+    """Fetch a sample set into the store (~/.ismail/samples; the samples setting moves it), a download, only after the
+    person says yes: tell them its size and licence first (samples_list shows both).
+
+    Args:
+        name: the set's name as samples_list shows it (jrhodes3d, big_rusty, emilyguitar, sadie_d2).
+        path: a folder that already holds the set: register it instead of downloading (nothing is copied).
+    """
     from . import samples
     try:
         p = samples.fetch(name, register=path, log=lambda m: None)
@@ -995,9 +1088,14 @@ def _lufs_peak(path):
 
 @op(mutates=True)
 def sketch_keep(project: str, sketch: str, replace: bool = False) -> str:
-    """Make a sketch the song: its project (tempo, tracks, notes, fx) is copied to <project>, with the sketch as its
-    lineage, and the first session is marked done for this person (guide stops opening with it). sketch: its letter
-    ('b') or folder name. replace=True only when the person says to drop what <project> already holds."""
+    """Make a sketch the song: its project (tempo, tracks, notes, fx, sounds, voices) is copied to <project>, with the
+    sketch as its lineage, and the first session is marked done for this person (guide stops opening with it).
+
+    Args:
+        sketch: the version the person heard ('2', 'version 2'), or the sketch's letter ('b') or folder name.
+        replace: True only when the person says to drop the song <project> already holds; False refuses when it has
+            tracks.
+    """
     from . import sketch as SK
     root = os.path.abspath(project)
     sd = os.path.join(root, 'sketches')
@@ -1256,8 +1354,12 @@ def _sketch_spawn(jobs, sd):
 
 @op()
 def sketch_wait(project: str, wait: float = 180) -> str:
-    """Wait for the sketches still rendering in the background (sketch returns the first as soon as it lands),
-    up to `wait` seconds. -> each sketch: its file to play, or still rendering, or what went wrong."""
+    """Wait for the sketches still rendering in the background (sketch returns the first as soon as it lands). -> each
+    sketch: its file to play, or still rendering, or what went wrong.
+
+    Args:
+        wait: the most seconds to wait (default 180; a number of seconds, unlike render's '10m'); 0 reports at once.
+    """
     sd = os.path.join(os.path.abspath(project), 'sketches')
     if not os.path.isdir(sd):
         raise OpError(f"no sketches in {project}: sketch(project, '<their words>') makes them")
@@ -1310,16 +1412,28 @@ def _loudness_trim(project, target):
 def lexicon_note(project: str = None, said: str = None, means=None, craft: str = None, where: str = None,
                  outcome: str = None, why: str = None, who: str = 'user', id: str = None, track: str = None,
                  heard: str = None) -> str:
-    """Record what the person called something, and what it means in ismail. said: their words, verbatim ("too
-    clean", "the snare is boxy"). means: the system terms it maps to, a list or ';'-separated ("fx eq peak 400 Hz -3
-    dB on snare; analyze_timbre centroid"). craft: the role the word belongs to (composer, arranger, performer, sound
-    designer, recording/mixing/mastering engineer, producer, dj, director, cinematographer, colourist, editor,
-    choreographer, listener). outcome: open | worked | partly | missed, with why. Update an entry with id=... (means,
-    craft, outcome, why); the words themselves never change. Words about the work only: never record emotion, mood
-    or health. The file is local and shared by every session (lexicon_view shows where). Returns the entry and what
-    the same words meant before. track: the part their words name ("the answer bass" is the track 'reese'). heard: the
-    feedback round where they named that part after hearing it alone (feedback_page(parts=...)); only then is the
-    name confirmed, checked against what they typed there. A name you inferred stays unconfirmed: ask them."""
+    """Record what the person called something, and what it means in ismail, in their lexicon. Update an entry with
+    id=... (means, craft, outcome, why); the words themselves never change. Words about the work only: never record
+    emotion, mood or health. The file is local and shared by every session (lexicon_view shows where). Returns the entry
+    and what the same words meant before. A part's name is confirmed only with heard=; a name you inferred stays
+    unconfirmed: ask them. lexicon_find looks words up both ways.
+
+    Args:
+        project: the song the words are about; a guest's words stay in a lexicon beside their song.
+        said: their words, verbatim ("too clean", "the snare is boxy").
+        means: the system terms it maps to, a list or ';'-separated ("fx eq peak 400 Hz -3 dB on snare; analyze_timbre
+            centroid").
+        craft: the role the word belongs to: composer, arranger, performer, sound designer, recording/mixing/mastering
+            engineer, producer, dj, director, cinematographer, colourist, editor, choreographer, listener.
+        where: where it was said, free text ('exam 7, bar 33').
+        outcome: open (default) | worked | partly | missed: whether the change it led to worked; with why.
+        why: what the outcome rests on ('exam 8: snare passed').
+        who: whose words (default 'user', the person).
+        id: an entry's id ('L0007') to update instead of noting a new entry.
+        track: the part their words name ("the answer bass" is the track 'reese').
+        heard: the feedback round where they named that part after hearing it alone (feedback_page(parts=...)); the name
+            is checked against what they typed there and confirmed.
+    """
     from . import lexicon as LX
     from . import sketch as SK
     song = settings.song_name(project) if project else None
@@ -1363,9 +1477,15 @@ def _heard_name(project, track, said, heard, id):
 
 @op()
 def lexicon_find(project: str = None, text: str = None, who: str = 'user') -> str:
-    """Look up the person's words in both directions: from their word to the system ("what did 'crisp' mean last
-    time?") and from a system term to their word (text='high shelf' finds what they call it, so you can say it their
-    way). Best matches first, with whether the change worked."""
+    """Look up the person's words in both directions: from their word to the system ("what did 'crisp' mean last time?")
+    and from a system term to their word (text='high shelf' finds what they call it, so you can say it their way). Best
+    matches first, with whether the change worked. Reads only; lexicon_view reads the whole lexicon.
+
+    Args:
+        project: the song, for a guest's own lexicon; default this machine's.
+        text: the person's words, or a system term (an op, param or effect name).
+        who: whose entries to search (default 'user', the person).
+    """
     from . import lexicon as LX
     if not text:
         raise OpError("text: the person's words, or a system term (an op, param or effect name)")
@@ -1380,9 +1500,16 @@ def lexicon_find(project: str = None, text: str = None, who: str = 'user') -> st
 
 @op()
 def lexicon_view(project: str = None, who: str = 'user', craft: str = None, since: str = None) -> str:
-    """The person's vocabulary as a readout: entries by craft and outcome, the share of trade words in what they
-    say by month (description moving toward technique), new entries per week, entries not mapped yet, the newest
-    ten. since='2026-10-01' limits it. Read it at the start of a session to speak the person's language."""
+    """Show the person's vocabulary as a readout: entries by craft and outcome, the share of trade words in what they
+    say by month (description moving toward technique), new entries per week, entries not mapped yet, the newest ten.
+    Read it at the start of a session to speak the person's language.
+
+    Args:
+        project: the song, for a guest's own lexicon; default this machine's.
+        who: whose entries (default 'user', the person).
+        craft: only one craft's entries (lexicon_note lists the crafts).
+        since: only entries first noted on or after this date, e.g. '2026-10-01'.
+    """
     from . import lexicon as LX
     try:
         from . import sketch as SK
@@ -1394,7 +1521,13 @@ def lexicon_view(project: str = None, who: str = 'user', craft: str = None, sinc
 
 @op()
 def presets_list(project: str = None) -> str:
-    """List instrument presets with their type (voice presets name their voice module)."""
+    """List the instrument presets with their type (voice presets name their voice module). Reads only. Use one as
+    instrument='preset:<name>' in track_add or instrument_set; voices_list lists the voice modules, kit every voice and
+    effect by family.
+
+    Args:
+        project: not used: the presets are the same for every project.
+    """
     return '\n'.join(f"{k:<16} {v['type']}" + (f" voice={v['voice']}" + (f" fn={v['fn']}" if v.get('fn') else '')
                                                  if v.get('voice') else '') for k, v in PRESETS.items())
 
@@ -1490,9 +1623,14 @@ def _vel_line(name, root):
 
 @op()
 def voice_help(project: str = None, name: str = 'grand_piano') -> str:
-    """Everything about one voice module: where it comes from, what velocity does, its functions and parameters,
-    and its level per velocity (a short note probed at velocity 0.2 to 1.0, in dB against 1.0), so a balance
-    change is one step."""
+    """Show everything about one voice module: where it comes from, what velocity does, its functions, parameters and
+    fitted rigs, and its level per velocity (a short note probed at velocity 0.2 to 1.0, in dB against 1.0), so a
+    balance change is one step. Reads only; voices_list lists the modules, instrument_help the other instrument types.
+
+    Args:
+        project: a song whose own voices (<project>/voices/) are looked in too.
+        name: the voice module (voices_list lists them); default grand_piano.
+    """
     from . import voices
     try:
         origin, path, meta, doc = voices.info(name, _voice_root(project))
@@ -1515,7 +1653,14 @@ def voice_help(project: str = None, name: str = 'grand_piano') -> str:
 
 @op()
 def instrument_help(project: str = None, type: str = 'synth') -> str:
-    """Full parameter reference (with defaults) for an instrument type: synth (= sprite), sampler, kit, code, mimic, kick, snare, hat, clap, tom, noise_hit."""
+    """Show the full parameter reference (with defaults) for one instrument type. Reads only; voice_help covers one
+    voice module, fx_help the effects, instrument_show what a track has now.
+
+    Args:
+        project: not used: the reference is the same for every project.
+        type: synth (= sprite, the default), sampler, kit, code, mimic, or a drum synth: kick, snare, hat, clap, tom,
+            noise_hit.
+    """
     if type in ('synth', 'sprite'):
         return ("sprite, the oscillator synth (type 'synth' or 'sprite'; right for synth sounds, not for acoustic "
                 "instruments: use mimic or a voice for those). params (defaults):\n" +
@@ -1576,8 +1721,15 @@ def instrument_help(project: str = None, type: str = 'synth') -> str:
 
 @op(mutates=True)
 def instrument_set(project: str, track: str, instrument, merge: bool = True) -> str:
-    """Set a track's instrument. merge=True deep-merges the given keys into the current instrument (oscs list is
-    replaced whole); merge=False replaces it. instrument may be 'preset:<name>'."""
+    """Set a track's instrument (its sound). A change of type clears the track's model record (track_model).
+    instrument_show shows the current one; track_set changes the mixer.
+
+    Args:
+        track: the track to change.
+        instrument: a dict (instrument_help), 'preset:<name>' (presets_list) or 'track:<name>' (a copy of that track's).
+        merge: True (default) deep-merges a dict's keys into the current instrument of the same type (an oscs list is
+            replaced whole); False, a string or a new type replaces it.
+    """
     P = _load(project)
     tr = P.track(track)
     if isinstance(instrument, str):
@@ -1604,14 +1756,16 @@ def instrument_set(project: str, track: str, instrument, merge: bool = True) -> 
 
 @op(mutates=True)
 def track_model(project: str, track: str, on=None, by: str = None) -> str:
-    """Record what a track's sound is modeled on, shown by project_info and render, and read by `credits` to tell
-    the sources a piece uses from the ones only consulted. on: the example it was measured from ('ref',
-    'ref:<stem>', 'sound:<name>', a path (a file, or a folder of takes such as 'ref/birds/potoo'), or a note like
-    'kit comp_2 of the ref drums'), a list of them when the sound comes from several sources (['ref/a.ogg (quiet
-    stretches)', 'ref/b.ogg']), 'designed' for a sound made on purpose (most electronic music), or '' to clear. A
-    note after a path goes in brackets. by: how (an op, a song script, 'ear exam'). Fits record it themselves
-    (instrument_fit apply_to_track, track_fit apply=True); mimic profiles, measured library voices and imported
-    samples need nothing."""
+    """Record what a track's sound is modeled on, shown by project_info and render, and read by `credits` to tell the
+    sources a piece uses from the ones only consulted. Fits record it themselves (instrument_fit apply_to_track,
+    track_fit apply=True); mimic profiles, measured library voices and imported samples need nothing.
+
+    Args:
+        track: the track whose model to record.
+        on: what it was measured from: 'ref', 'ref:<stem>', 'sound:<name>', a file or folder path (a note after it in
+            brackets), or a note; a list for several sources; 'designed' for a sound made on purpose; '' clears.
+        by: how it was modeled (an op, a song script, 'ear exam').
+    """
     P = _load(project)
     tr = P.track(track)
     ons = [str(x).strip() for x in on if str(x).strip()] if isinstance(on, (list, tuple)) else [(on or '').strip()]
@@ -1644,18 +1798,26 @@ def track_model(project: str, track: str, on=None, by: str = None) -> str:
 @op()
 def credits(project: str, out: str = None, overwrite: bool = False, consulted: bool = False,
             format: str = 'md') -> str:
-    """Write the piece's credits (CREDITS.md at the song root) from its SOURCES files (the recording, who made
-    or played it, the licence, the link; columns about approval, local paths, dates and notes are left out), each
-    track's model (measured from what, or designed) and its lineage (derived_from). Only the sources the piece uses
-    are credited: a row is used when a track's model names its file, its folder or its id (track_model), a mimic
-    profile or a sample came from it, or its table has an 'in the song' column saying yes. consulted=True adds the
-    rest under 'Also consulted'. A plain list that repeats a table's rows (a SOURCES.txt of video ids) is left out.
-    It says whether the piece holds any recorded audio (imported samples, audio clips) or only measurements rebuilt
-    by synthesis. Files in ref/ with no SOURCES row are not credited: the reply lists them. Review the file before
-    it goes public. out: another path; overwrite: replace an existing file (it may have been edited by hand).
-    format='footer' writes nothing and returns the footer a page people may share ends with (ledger:M254): made
-    with ismail, the link, and how the sound was made, by counts only (no names, no paths), as text and as HTML.
-    Reach for it whenever you build a listening page or post by hand: every page a person may pass on ends with it."""
+    """Write the piece's credits (CREDITS.md at the song root) from its SOURCES files (the recording, who made or played
+    it, the licence, the link; columns about approval, local paths, dates and notes are left out), each track's model
+    (measured from what, or designed) and its lineage (derived_from). Only the sources the piece uses are credited: a
+    row is used when a track's model names its file, its folder or its id (track_model), a mimic profile or a sample
+    came from it, or its table has an 'in the song' column saying yes. A plain list that repeats a table's rows (a
+    SOURCES.txt of video ids) is left out. It says whether the piece holds any recorded audio (imported samples, audio
+    clips) or only measurements rebuilt by synthesis. Files in ref/ with no SOURCES row are not credited: the reply
+    lists them. Review the file before it goes public.
+
+    The footer (format='footer', ledger:M254): made with ismail, the link, and how the sound was made, by counts only
+    (no names, no paths), as text and as HTML. Reach for it whenever you build a listening page or post by hand: every
+    page a person may pass on ends with it.
+
+    Args:
+        out: a path to write instead of CREDITS.md at the song root.
+        overwrite: True replaces an existing file (it may have been edited by hand); False refuses.
+        consulted: True adds the sources the piece does not use under 'Also consulted'.
+        format: 'md' (default) writes CREDITS.md; 'footer' writes nothing and returns the footer a page people may share
+            ends with.
+    """
     P = _load(project)
     if format == 'footer':
         f = sourcesmod.footer(P.root, P.d)
@@ -1684,7 +1846,13 @@ def credits(project: str, out: str = None, overwrite: bool = False, consulted: b
 
 @op()
 def instrument_show(project: str, track: str, full: bool = False) -> str:
-    """Show a track's instrument JSON (full=True includes all defaults)."""
+    """Show one track's instrument as JSON. Reads only; instrument_set changes it, instrument_help explains its
+    parameters, project_info lists every track's instrument type.
+
+    Args:
+        track: the track whose instrument to show (an audio-only track has none).
+        full: True fills in every default parameter; False (default) shows only what was set.
+    """
     P = _load(project)
     inst = P.track(track).get('instrument')
     if inst is None:
@@ -1697,11 +1865,20 @@ def instrument_show(project: str, track: str, full: bool = False) -> str:
 @op(mutates=True)
 def notes_write(project: str, track: str, bar: int, notes: str, mode: str = 'replace', bars: int = None,
                 repeat: int = 1) -> str:
-    """Write notes starting at `bar`. notes: one per line or ';'-separated: '<beat> <pitch> <dur_beats> [vel]
-    [@offset]' with beat relative to the bar's beat 1 (0, 0.5, 1/3 ...). Chords: 'C4,E4,G4'. @offset nudges the
-    sound off its beat in milliseconds ('@-40ms' = 40 ms early, so a late attack lands on the beat); the note still
-    belongs to its beat. mode='replace' first clears the written span (length `bars`, default = bars the notes
-    cover); mode='add' merges. repeat=N tiles the block N times."""
+    """Write notes into one track starting at `bar`. One note per line or ';'-separated: '<beat> <pitch> <dur_beats>
+    [vel] [@offset]', beat relative to the bar's beat 1 (0, 0.5, 1/3 ...), vel 1-127 (default 100). Chords: 'C4,E4,G4'.
+    @offset nudges the sound off its beat in milliseconds ('@-40ms' = 40 ms early, so a late attack lands on the beat);
+    the note still belongs to its beat. Warns when a kit track gets pitches its map lacks. pattern_write is quicker for
+    drum steps; notes_copy repeats bars already written.
+
+    Args:
+        track: the track to write into.
+        bar: the bar the block starts at (1-indexed).
+        notes: the notes, in the format above.
+        mode: 'replace' (default) first clears every note in the written span; 'add' merges with what is there.
+        bars: the span's length in bars, for clearing and tiling; default the bars the notes cover.
+        repeat: tile the block this many times, one span after another (default 1).
+    """
     P = _load(project)
     tr = P.track(track)
     try:
@@ -1741,8 +1918,20 @@ def _kit_warning(tr, rel):
 @op(mutates=True)
 def pattern_write(project: str, track: str, bar: int, lanes: dict, step: float = 0.25, repeat: int = 1,
                   mode: str = 'replace', dur: float = None) -> str:
-    """Step-sequence: lanes = {pitch: 'x...x...X...x..o'} ('.' rest, X accent 127, x 100, o 70, - 45, '_' tie).
-    step = beats per character (0.25 = 16ths). Pattern length (chars*step) sets the span; repeat tiles it."""
+    """Write a step pattern (drums, a rhythm) into one track: one lane of step characters per pitch. Pattern length
+    (characters x step) sets the span; repeat tiles it. Warns when the span is not whole bars or a kit lacks a pitch.
+    Reach for it for drum grooves (analyze_drums prints lanes to paste here); notes_write writes lines and chords.
+
+    Args:
+        track: the track to write into.
+        bar: the bar the pattern starts at (1-indexed).
+        lanes: {pitch: 'x...x...X...x..o'}: '.' rest, X accent 127, x 100, o 70, - 45, '_' ties onto the hit before;
+            spaces and | are ignored.
+        step: beats per character (0.25 = 16ths, the default).
+        repeat: tile the pattern this many times (default 1).
+        mode: 'replace' (default) first clears notes on the lanes' pitches over the span; 'add' merges.
+        dur: every hit's length in beats; default one step (each '_' adds a step).
+    """
     P = _load(project)
     tr = P.track(track)
     rel = []
@@ -1779,9 +1968,16 @@ def pattern_write(project: str, track: str, bar: int, lanes: dict, step: float =
 
 @op()
 def notes_read(project: str, track: str, bars: list = None, view: str = 'list', step: float = 0.25) -> str:
-    """Read a track's notes in bars [a, b] (inclusive). view='list' (bar, beat in the bar, pitch, dur, vel, and an
-    @offset when a note is nudged), 'roll' (ASCII piano roll, max 8 bars, on the beats), or 'rel' (notes_write
-    format relative to bar a - copy/edit/write back, offsets included). A track offset is named on the first line."""
+    """Read one track's notes. Reads only. A track offset is named on the first line.
+
+    Args:
+        track: the track to read.
+        bars: [a, b], 1-indexed and inclusive; default the whole song.
+        view: 'list' (default: bar, beat in the bar, pitch, dur, vel, @offset when nudged; 300 notes at most), 'roll'
+            (ASCII piano roll on the beats, 8 bars at most), or 'rel' (notes_write format relative to bar a: copy, edit,
+            write back).
+        step: beats per character of the roll view (default 0.25).
+    """
     P = _load(project)
     tr = P.track(track)
     a, b = bars or [1, P.d['length_bars']]
@@ -1804,7 +2000,14 @@ def notes_read(project: str, track: str, bars: list = None, view: str = 'list', 
 
 @op(mutates=True)
 def notes_clear(project: str, track: str, bars: list, pitches: list = None) -> str:
-    """Delete notes starting in bars [a, b]; optionally only the given pitches."""
+    """Delete the notes that start in bars [a, b] of one track, optionally only some pitches; undo restores them. A note
+    that starts earlier and rings into the span stays. notes_write(mode='replace') clears and writes in one call.
+
+    Args:
+        track: the track to clear.
+        bars: [a, b], 1-indexed and inclusive.
+        pitches: only these pitches (names or MIDI numbers); default every pitch.
+    """
     P = _load(project)
     tr = P.track(track)
     b0, b1 = P.bar_to_beat(bars[0]), P.bar_to_beat(bars[1] + 1)
@@ -1818,7 +2021,18 @@ def notes_clear(project: str, track: str, bars: list, pitches: list = None) -> s
 @op(mutates=True)
 def notes_copy(project: str, track: str, from_bars: list, to_bar: int, times: int = 1, to_track: str = None,
                transpose: int = 0, mode: str = 'replace') -> str:
-    """Copy notes from bars [a, b] of `track` to start at `to_bar` (of to_track, default same), tiled `times`."""
+    """Copy the notes in bars [a, b] of one track to start at another bar, on the same track or another, tiled `times`;
+    nudges (@offset) come along. Changes the destination track. notes_transform edits notes in place instead.
+
+    Args:
+        track: the track to copy from.
+        from_bars: [a, b], 1-indexed and inclusive.
+        to_bar: the bar the first copy starts at.
+        times: how many copies, end to end (default 1).
+        to_track: the track to copy into; default the source track.
+        transpose: semitones to shift the copies (default 0).
+        mode: 'replace' (default) clears each copy's span on the destination first; 'add' merges.
+    """
     P = _load(project)
     src = P.track(track)
     dst = P.track(to_track or track)
@@ -1843,10 +2057,24 @@ def notes_transform(project: str, track: str, bars: list, transpose: int = 0, ve
                     vel_scale: float = None, shift_beats: float = 0.0, quantize: float = None, dur_scale: float = None,
                     dur_set: float = None, legato: bool = False, pitches: list = None,
                     offset_ms: float = None) -> str:
-    """Edit notes in bars [a, b]: transpose (semitones), velocity (set) / vel_scale, shift_beats, quantize (grid in
-    beats; a note's @offset is kept, so a nudge survives quantizing), dur_scale / dur_set, legato (extend each note to
-    the next onset), offset_ms (set each note's nudge in ms, negative = earlier; 0 removes it). pitches limits to
-    those pitches."""
+    """Edit the notes that start in bars [a, b] of one track, in place: pitch, velocity, timing, length and nudge in one
+    call. quantize runs before shift_beats, and legato last. notes_copy copies notes elsewhere; track_set(offset_ms=)
+    moves a whole track.
+
+    Args:
+        track: the track to edit.
+        bars: [a, b], 1-indexed and inclusive.
+        transpose: semitones up, negative down (default 0).
+        velocity: set every velocity to this (1-127).
+        vel_scale: multiply every velocity by this (kept within 1-127).
+        shift_beats: move the notes by this many beats, negative = earlier.
+        quantize: snap starts to this grid in beats (0.25 = 16ths); a note's @offset is kept, so a nudge survives.
+        dur_scale: multiply every length by this.
+        dur_set: set every length to this many beats.
+        legato: True sets each note's length to reach the next start among the edited notes (the last keeps its own).
+        pitches: edit only these pitches (names or MIDI numbers); default every pitch.
+        offset_ms: set each note's nudge in ms, negative = earlier; 0 removes it.
+    """
     P = _load(project)
     tr = P.track(track)
     b0, b1 = P.bar_to_beat(bars[0]), P.bar_to_beat(bars[1] + 1)
@@ -1900,8 +2128,14 @@ def _fx_list(P, target):
 
 @op(mutates=True)
 def fx_add(project: str, target: str, fx: dict, index: int = None) -> str:
-    """Add an effect to target ('<track>', 'bus:<name>' or 'master'). fx = {'type': ..., params}; see fx_help.
-    index = position in chain (default end)."""
+    """Add an effect to one chain: a track's, a bus's or the master's. Warns when the master gets a second limiter.
+    fx_set changes an effect's params; fx_remove drops one.
+
+    Args:
+        target: '<track>', 'bus:<name>' or 'master'.
+        fx: {'type': ..., params}; fx_help lists the types and their defaults.
+        index: position in the chain, 0 first; default the end.
+    """
     P = _load(project)
     lst = _fx_list(P, target)
     try:
@@ -1929,7 +2163,14 @@ def fx_add(project: str, target: str, fx: dict, index: int = None) -> str:
 
 @op(mutates=True)
 def fx_set(project: str, target: str, index: int, params: dict) -> str:
-    """Update params of effect #index on target (merge)."""
+    """Set params of one effect already in a chain, merged into what it has (the rest stay). fx_add adds an effect,
+    fx_remove drops one, automation_set moves a param over time.
+
+    Args:
+        target: '<track>', 'bus:<name>' or 'master'.
+        index: the effect's position in that chain, 0 first (project_info shows 'index:type').
+        params: {param: value} to change; fx_help(type=) lists each type's params.
+    """
     P = _load(project)
     lst = _fx_list(P, target)
     if not 0 <= index < len(lst):
@@ -1946,7 +2187,13 @@ def fx_set(project: str, target: str, index: int, params: dict) -> str:
 
 @op(mutates=True)
 def fx_remove(project: str, target: str, index: int) -> str:
-    """Remove effect #index from target. Automation on later fx indices is re-pointed automatically."""
+    """Remove one effect from a chain. On a track, automation on later fx indices is re-pointed automatically and the
+    removed effect's own automation is dropped.
+
+    Args:
+        target: '<track>', 'bus:<name>' or 'master'.
+        index: the effect's position in that chain, 0 first.
+    """
     P = _load(project)
     lst = _fx_list(P, target)
     if not 0 <= index < len(lst):
@@ -1970,7 +2217,13 @@ def fx_remove(project: str, target: str, index: int) -> str:
 
 @op()
 def fx_help(project: str = None, type: str = None) -> str:
-    """Effect types with default params; type=<name> for one. Automatable params listed per type."""
+    """Show the effect types with their default params and the params automation_set can move. Reads only; fx_add adds
+    one.
+
+    Args:
+        project: not used: the effects are the same for every project.
+        type: one effect type; default every type.
+    """
     types = [type] if type else list(fxmod.FX_DEFAULTS)
     out = []
     for t in types:
@@ -1995,13 +2248,18 @@ INST_CONTINUOUS = ('filter.cutoff', 'filter.res', 'drive', 'gain_db', 'noise', '
 
 @op(mutates=True)
 def automation_set(project: str, track: str, param: str, points: list, mode: str = 'replace') -> str:
-    """Automate a parameter over time (track='master' for a master volume fade, track='bus:<name>' for a bus's
-    volume_db or fx.<index>.<param>, e.g. a filter sweep on a drum bus). points = [[bar, value], ...] with fractional bars allowed (17.5 = beat 3 of
-    bar 17); linear between points (log for Hz params), held before/after. param: 'volume_db' (dB OFFSET added to
-    the track fader: 0 = unchanged, -30 = fade out), 'pan',
-    'inst.<path>' (inst.filter.cutoff, inst.oscs.0.level ... see instrument_help), 'inst.lane.<name>' (an expression
-    lane of a performer voice, e.g. a guitar's bend in semitones: voice_help lists its lanes), 'fx.<index>.<param>'.
-    mode='merge' keeps existing points outside the new points' span."""
+    """Automate one parameter over time on a track, a bus or the master: linear between points (log for Hz params), held
+    before the first and after the last. automation_read shows the lanes, automation_clear removes them; fx_set sets a
+    fixed value instead.
+
+    Args:
+        track: a track, 'master' (volume_db only: a fade) or 'bus:<name>' (volume_db or fx.<index>.<param>, e.g. a
+            filter sweep on a drum bus).
+        param: 'volume_db' (a dB OFFSET on the fader: 0 unchanged, -30 a fade out), 'pan', 'inst.<path>'
+            (instrument_help), 'inst.lane.<name>' (a performer voice's lane, voice_help) or 'fx.<index>.<param>'.
+        points: [[bar, value], ...]; fractional bars allowed (17.5 = beat 3 of bar 17).
+        mode: 'replace' (default) rewrites the lane; 'merge' keeps existing points outside the new points' span.
+    """
     P = _load(project)
     if track == 'master':
         if param != 'volume_db':
@@ -2050,7 +2308,12 @@ def _bus(P, track):
 
 @op(mutates=True)
 def automation_clear(project: str, track: str, param: str = None) -> str:
-    """Remove automation for one param (or all when param is None)."""
+    """Remove automation from a track, a bus or the master: one param's lane, or every lane.
+
+    Args:
+        track: a track, 'master' or 'bus:<name>'.
+        param: the lane to remove ('volume_db', 'fx.0.cutoff' ...); default every lane.
+    """
     P = _load(project)
     tr = P.d['master'] if track == 'master' else _bus(P, track) if track.startswith('bus:') else P.track(track)
     if param:
@@ -2063,7 +2326,11 @@ def automation_clear(project: str, track: str, param: str = None) -> str:
 
 @op()
 def automation_read(project: str, track: str) -> str:
-    """List automation lanes on a track ('master' and 'bus:<name>' too) as [bar, value] points."""
+    """List the automation lanes on a track, a bus or the master as [bar, value] points. Reads only.
+
+    Args:
+        track: a track, 'master' or 'bus:<name>'.
+    """
     P = _load(project)
     tr = P.d['master'] if track == 'master' else _bus(P, track) if track.startswith('bus:') else P.track(track)
     auto = tr.get('automation', {})
@@ -2084,9 +2351,19 @@ def _write_sound(P, name, y, sr, note=''):
 @op(mutates=True)
 def sound_make(project: str, name: str, instrument, notes: str = '0 C4 1', fx: list = None, tail_sec: float = 1.0,
                normalize: bool = True, describe: bool = True) -> str:
-    """Synthesize a sound into the bank: play `notes` (notes_write format, beats at project tempo) on `instrument`
-    through `fx`. Use it as a sampler source, a wavetable, a vocoder modulator or an audio clip. Returns a timbre
-    description of the result."""
+    """Synthesize a sound into the project's bank: play `notes` on `instrument` through `fx`. Use it as a sampler
+    source, a wavetable, a vocoder modulator or an audio clip (audio_place); sound_import brings in recorded audio
+    instead. Returns a timbre description of the result.
+
+    Args:
+        name: the bank name (sound:<name>); a sound of that name is replaced.
+        instrument: a dict (instrument_help), 'preset:<name>' or 'track:<name>'.
+        notes: notes_write format, beats at the project tempo (default '0 C4 1': one beat of C4).
+        fx: an fx chain to play it through, a list of fx dicts (fx_help).
+        tail_sec: seconds kept after the last note ends; trailing silence is cut.
+        normalize: True (default) scales the peak to about -1 dBFS.
+        describe: True (default) adds the timbre description to the reply.
+    """
     from .render import Renderer
     P = _load(project)
     inst = _resolve_instrument(instrument, P)
@@ -2124,9 +2401,18 @@ def sound_make(project: str, name: str, instrument, notes: str = '0 C4 1', fx: l
 @op(mutates=True)
 def sound_import(project: str, name: str, source: str, start_sec: float = None, end_sec: float = None,
                  bars: list = None, normalize: bool = False) -> str:
-    """Import audio into the bank from a file or any analysis source (ref, ref:vocals, track:x, render...), optionally
-    a time slice (seconds) or bars [a, b] on the project grid. Warns on capture faults (peaks flattened by a browser
-    mic or a limiter, nothing above 8 kHz from a Bluetooth mic) before the sound is measured or played as a sample."""
+    """Import audio into the project's bank from a file or any analysis source, whole or a slice. Warns on capture
+    faults (peaks flattened by a browser mic or a limiter, nothing above 8 kHz from a Bluetooth mic) before the sound is
+    measured or played as a sample. sound_make synthesizes one instead.
+
+    Args:
+        name: the bank name (sound:<name>); a sound of that name is replaced.
+        source: an analysis source (render, ref, ref:vocals, track:<name>, sound:<name>) or a file path.
+        start_sec: the slice's start, in seconds into the source; default its start.
+        end_sec: the slice's end, in seconds into the source; default its end.
+        bars: [a, b] inclusive on the project grid, in place of start_sec/end_sec.
+        normalize: True scales the peak to about -1 dBFS; False (default) keeps the level.
+    """
     import soundfile as sf
     P = _load(project)
     path, g = P.source(source, bars)
@@ -2150,7 +2436,8 @@ def sound_import(project: str, name: str, source: str, start_sec: float = None, 
 
 @op()
 def sound_list(project: str) -> str:
-    """List the sound bank."""
+    """List the project's sound bank: each sound's name, length in seconds and where it came from. Reads only. Use a
+    sound as 'sound:<name>' (analysis, a sampler's sound) or with audio_place; sound_make and sound_import add to it."""
     P = _load(project)
     s = P.d.get('sounds', {})
     return '\n'.join(f"{k:<20} {v.get('sec', '?')}s  {v.get('note', '')}" for k, v in s.items()) or '(empty bank)'
@@ -2159,7 +2446,16 @@ def sound_list(project: str) -> str:
 @op(mutates=True)
 def audio_place(project: str, track: str, sound: str, bar: float, gain_db: float = 0.0, offset_sec: float = 0.0,
                 length_beats: float = None) -> str:
-    """Place a bank sound on a track's timeline at `bar` (fractional ok) as an audio clip."""
+    """Place a bank sound on a track's timeline as an audio clip. It plays at render, moved by the track's offset_ms.
+
+    Args:
+        track: the track the clip goes on.
+        sound: a bank sound's name (sound_list).
+        bar: where it starts, in bars; fractional ok (5.5 = beat 3 of bar 5 in 4/4).
+        gain_db: the clip's level in dB (default 0).
+        offset_sec: seconds skipped at the sound's start (default 0).
+        length_beats: play at most this many beats of it; default the whole sound.
+    """
     P = _load(project)
     tr = P.track(track)
     if sound not in P.d.get('sounds', {}):
@@ -2175,16 +2471,24 @@ def audio_place(project: str, track: str, sound: str, bar: float, gain_db: float
 @op()
 def render(project: str, bars: list = None, tracks: list = None, stems: bool = False, out: str = None,
            cache: bool = True, mp3: str = 'none', wait: str = '10m') -> str:
-    """Render to renders/latest.wav (and renders/<out>.wav). bars=[a,b] renders a window (fast iteration); tracks
-    limits to those tracks (+ their sidechain sources, which stay silent); stems=True writes per-track files for
-    analysis as 'track:<name>'. Analysis of a windowed render and its stems still uses song bar numbers (bars outside
-    the window raise). mp3='also' writes renders/<out or latest>.mp3 next to the wav, mp3='only' writes the named
-    render as mp3 only (latest.wav is always written: analysis reads it); needs ffmpeg (on PATH, or the ffmpeg setting).
-    wait: when the machine is busy, stand in line this long ('10m' default, '0' refuses at once). A bare number is
-    minutes: wait='10' is ten minutes; for seconds write wait='600s'.
-    Returns levels, clipping and timing; with a reference, whether it was compared since this render; after an mp3
-    or a named render, a "hear it" block: the file's full path, what is up now to hear it on (the phone page, the
-    stage, a live engine, a feedback round) and one option chosen from that state."""
+    """Render the project to renders/latest.wav (and renders/<out>.wav). Analysis of a windowed render and its stems
+    still uses song bar numbers (bars outside the window raise). Returns levels, clipping and timing; with a reference,
+    whether it was compared since this render; after an mp3 or a named render, a "hear it" block: the file's full path,
+    what is up now to hear it on (the phone page, the stage, a live engine, a feedback round) and one option chosen from
+    that state.
+
+    Args:
+        bars: [a, b] inclusive: render only that window (fast iteration); default the whole song.
+        tracks: render only these tracks (+ their sidechain sources, which stay silent); default every track.
+        stems: True also writes a file per track and bus to renders/stems/, for analysis as 'track:<name>'.
+        out: a name for a kept copy, renders/<out>.wav (or .mp3).
+        cache: True (default) reuses unchanged tracks from the track cache; False renders all and skips the cache (less
+            disk).
+        mp3: 'none' (default), 'also' (renders/<out or latest>.mp3 next to the wav) or 'only' (the named render as mp3
+            only; latest.wav is always written); needs ffmpeg (on PATH, or the ffmpeg setting).
+        wait: when the machine is busy, stand in line this long ('10m' default, '0' refuses at once). A bare number is
+            minutes: wait='10' is ten minutes; for seconds write wait='600s'.
+    """
     if mp3 not in ('none', 'also', 'only'):
         raise OpError("mp3 must be 'none', 'also' (wav + mp3) or 'only' (the named render as mp3 only)")
     from .render import Renderer, write_wav, write_renders, prune_cache, RenderError
@@ -2353,11 +2657,17 @@ def _grid(P, bpm, offset_sec):
 
 @op()
 def analyze_grid(project: str, source: str = None, bpm_hint: float = None) -> str:
-    """Estimate tempo, the time of bar 1 (kick, harmony, section changes and snare on 2 and 4 vote), the tuning
-    offset from A440 and, with a reference drum stem, the swing. Use the result in project_new/project_set. It also
-    reads the thumb/bass band (55-190 Hz) and the finger band (1.5-6 kHz) periods apart and says when they disagree
-    and which is likely the beat: a bossa guitar's 3-3-2 finger figure pulls the whole-mix tempo to 4/3 of the
-    thumb (122 BPM for 92)."""
+    """Estimate tempo, the time of bar 1 (kick, harmony, section changes and snare on 2 and 4 vote), the tuning offset
+    from A440 and, with a reference drum stem, the swing. Use the result in project_new/project_set. It also reads the
+    thumb/bass band (55-190 Hz) and the finger band (1.5-6 kHz) periods apart and says when they disagree and which is
+    likely the beat: a bossa guitar's 3-3-2 finger figure pulls the whole-mix tempo to 4/3 of the thumb (122 BPM for
+    92).
+
+    Args:
+        source: audio to read: render, ref, ref:<stem>, track:<name>, sound:<name> or a file; default ref, else your
+            last render.
+        bpm_hint: a tempo to fit instead of estimating one (e.g. 92 when the estimate says 122).
+    """
     P = _load(project)
     path = P.resolve_audio(source)
     g, txt = A.beat_grid(path, bpm_hint, P.bpb)
@@ -2377,21 +2687,45 @@ def analyze_grid(project: str, source: str = None, bpm_hint: float = None) -> st
 
 @op()
 def analyze_overview(project: str, source: str = None) -> str:
-    """Loudness, key and a section map (bars, level, dominant bands, chroma) of an audio source on the project grid."""
+    """Show an audio source's loudness, key and section map (bars, level, dominant bands, chroma) on the project grid.
+    Reach for it when you meet a reference or a render and want the whole song's shape; analyze_bars gives per-bar
+    numbers, analyze_key and analyze_chords the harmony.
+
+    Args:
+        source: audio to read: render, ref, ref:<stem>, track:<name>, sound:<name> or a file; default ref, else your
+            last render.
+    """
     P = _load(project)
     return A.overview(*P.source(source))[1]
 
 
 @op()
 def analyze_bars(project: str, source: str = None, bars: list = None) -> str:
-    """Per-bar table (max 32 bars): level dB, 6 band energies, spectral centroid, onset count, chroma chord."""
+    """Show a per-bar table of an audio source, 32 bars at most: level dB, 6 band energies (sub to air), spectral
+    centroid, onset count, chroma chord. Reach for it when a stretch needs numbers bar by bar; analyze_overview maps the
+    whole song, compare scores against the reference, analyze_envelope looks inside a bar.
+
+    Args:
+        source: audio to read: render, ref, ref:<stem>, track:<name>, sound:<name> or a file; default ref, else your
+            last render.
+        bars: [a, b] inclusive, at most 32; default the first 32 bars.
+    """
     P = _load(project)
     return A.bar_table(*P.source(source, bars), bars)[1]
 
 
 @op()
 def analyze_chords(project: str, source: str = None, bars: list = None, per_bar: int = 2) -> str:
-    """Chord + bass note per 1/per_bar of a bar (max 32 bars)."""
+    """Show the chord and the bass note (from under 200 Hz) in each 1/per_bar of a bar, from chroma, 32 bars at most.
+    Reach for it to read a progression; analyze_pitches lists every sounding pitch with its level, analyze_key gives the
+    key, analyze_notes transcribes the notes.
+
+    Args:
+        source: audio to read: render, ref, ref:<stem>, track:<name>, sound:<name> or a file; default ref, else your
+            last render.
+        bars: [a, b] inclusive, at most 32; default the first 32 bars.
+        per_bar: cells per bar (default 2 = half bars; 4 = each beat in 4/4).
+    """
     P = _load(project)
     return A.chords(*P.source(source, bars), bars, per_bar)[1]
 
@@ -2399,16 +2733,25 @@ def analyze_chords(project: str, source: str = None, bars: list = None, per_bar:
 @op()
 def analyze_melody(project: str, source: str = 'ref:other', bars: list = None, fmin: str = 'C1', fmax: str = 'C7',
                    quant: float = 0.25, min_conf: float = 0.0, cents: bool = False, vibrato_ms: float = None) -> str:
-    """Monophonic pitch -> note list in notes_write format (max 16 bars). Best on a stem or a soloed line. Ends
-    with its confidence: pYIN voicing over the notes, and a WARNING when another pitch sits within 6 dB on a
-    quarter of the notes or more (a backing in the source: the reading can follow it, so restrict fmin/fmax).
-    cents=True gives every note's measured pitch as numbers, for intonation and quarter tones (maqam steps):
-    tab-separated rows start, note, dur, vel, midi (float), hz, cents from the named note. For the pitch moving
-    inside a note (slides, vibrato, ornaments) read analyze_contour.
-    vibrato_ms: a held note with a wide vibrato (a singer, a violin) reads as two notes a semitone apart when its
-    centre sits near a half step; vibrato_ms=190 (one cycle, about 5 Hz) averages the pitch before rounding. It also
-    merges trills faster than the window, so compare with analyze_roll where an ornament matters.
-    On a full mix the loudest line wins (usually the bass): read a stem, or raise fmin over the bass."""
+    """Transcribe a monophonic line to a note list in notes_write format (max 16 bars). Best on a stem or a soloed line.
+    Ends with its confidence: pYIN voicing over the notes, and a WARNING when another pitch sits within 6 dB on a
+    quarter of the notes or more (a backing in the source: the reading can follow it, so restrict fmin/fmax). For the
+    pitch moving inside a note (slides, vibrato, ornaments) read analyze_contour; for chords, analyze_notes. On a full
+    mix the loudest line wins (usually the bass): read a stem, or raise fmin over the bass.
+
+    Args:
+        source: audio to read (default 'ref:other'): render, ref, ref:<stem>, track:<name>, sound:<name> or a file.
+        bars: [a, b] inclusive, at most 16; default the first 16 bars.
+        fmin: the lowest pitch to look for (default 'C1').
+        fmax: the highest pitch to look for (default 'C7').
+        quant: the grid in beats that starts and lengths snap to (default 0.25).
+        min_conf: drop frames whose pYIN voicing probability is at or under this, 0-1 (default 0 keeps every voiced
+            frame).
+        cents: True gives every note's measured pitch as numbers, for intonation and quarter tones (maqam steps):
+            tab-separated rows start, note, dur, vel, midi (float), hz, cents from the named note.
+        vibrato_ms: average the pitch over this window before rounding, so a wide vibrato near a half step stays one
+            note (190 = one 5 Hz cycle); it also merges faster trills (compare analyze_roll).
+    """
     P = _load(project)
     notes, txt = A.melody(*P.source(source, bars), bars, fmin, fmax, quant, min_conf=min_conf, vibrato_ms=vibrato_ms)
     return A.melody_cents_text(notes, txt) if cents else txt
@@ -2416,10 +2759,15 @@ def analyze_melody(project: str, source: str = 'ref:other', bars: list = None, f
 
 @op()
 def stem_parts(project: str, source: str = 'ref:other', bars: list = None) -> str:
-    """One part or several in a source (max 16 bars)? Per band: level, the share of its envelope's movement at the
-    source's note rate, and the rate it moves at most; the strongest pitch under 250 Hz per beat; and how many
-    onsets are strums. A loud band that barely moves at the note rate is another player or another stem's bleed:
-    read this before matching tone to a stem or trusting a "solo" stretch."""
+    """Check whether a source holds one part or several (max 16 bars). Per band: level, the share of its envelope's
+    movement at the source's note rate, and the rate it moves at most; the strongest pitch under 250 Hz per beat; and
+    how many onsets are strums. A loud band that barely moves at the note rate is another player or another stem's
+    bleed: read this before matching tone to a stem or trusting a "solo" stretch.
+
+    Args:
+        source: audio to read (default 'ref:other'): render, ref, ref:<stem>, track:<name>, sound:<name> or a file.
+        bars: [a, b] inclusive, at most 16; default the first 16 bars.
+    """
     P = _load(project)
     return A.stem_parts(*P.source(source, bars), bars)[1]
 
@@ -2427,7 +2775,19 @@ def stem_parts(project: str, source: str = 'ref:other', bars: list = None) -> st
 @op()
 def analyze_notes(project: str, source: str = 'ref:other', bars: list = None, quant: float = 0.25,
                   threshold: float = 0.35, fmin: str = 'C1', max_poly: int = 6) -> str:
-    """Polyphonic note estimate -> notes_write format (max 16 bars). Raise threshold to drop weak/ghost notes."""
+    """Transcribe polyphonic notes (chords, riffs) to notes_write format, 16 bars at most. Good on synth riffs and
+    chords, rough on dense mixes: run it on a stem. analyze_melody is more exact on a single line; analyze_pitches shows
+    the levels of what sounds, for pads and drones.
+
+    Args:
+        source: audio to read (default 'ref:other'): render, ref, ref:<stem>, track:<name>, sound:<name> or a file.
+        bars: [a, b] inclusive, at most 16; default the first 16 bars.
+        quant: the grid in beats that starts and lengths snap to (default 0.25).
+        threshold: the salience a note needs, 0-1 of the strongest pitch in the window (default 0.35); raise it to drop
+            weak or ghost notes.
+        fmin: the lowest pitch to look for (default 'C1').
+        max_poly: the most notes sounding at once (default 6).
+    """
     P = _load(project)
     return A.transcribe(*P.source(source, bars), bars, quant, threshold=threshold, fmin=fmin,
                         max_poly=max_poly)[1]
@@ -2436,8 +2796,18 @@ def analyze_notes(project: str, source: str = 'ref:other', bars: list = None, qu
 @op()
 def analyze_pitches(project: str, source: str = 'ref:other', bars: list = None, per_bar: int = 4,
                     max_notes: int = 6, fmin: str = 'C1', floor_db: float = -30) -> str:
-    """Pitches sounding in each 1/per_bar of a bar, loudest first with dB (max 16 bars). Best view for pads,
-    drones, sustained basses and chords; use analyze_melody for fast monophonic lines."""
+    """List the pitches sounding in each 1/per_bar of a bar, loudest first with dB against the loudest in range (a
+    partial of a louder lower note is not listed), 16 bars at most. Best view for pads, drones, sustained basses and
+    chords; use analyze_melody for fast monophonic lines.
+
+    Args:
+        source: audio to read (default 'ref:other'): render, ref, ref:<stem>, track:<name>, sound:<name> or a file.
+        bars: [a, b] inclusive, at most 16; default the first 16 bars.
+        per_bar: cells per bar (default 4 = each beat in 4/4).
+        max_notes: the most pitches listed per cell (default 6).
+        fmin: the lowest pitch to look for (default 'C1').
+        floor_db: leave out pitches quieter than this, in dB under the loudest in range (default -30).
+    """
     P = _load(project)
     return A.pitches(*P.source(source, bars), bars, per_bar, max_notes, fmin, floor_db)[1]
 
@@ -2445,9 +2815,17 @@ def analyze_pitches(project: str, source: str = 'ref:other', bars: list = None, 
 @op()
 def analyze_drums(project: str, source: str = 'ref:drums', bars: list = None, steps_per_beat: int = 4,
                   sens: float = 1.0) -> str:
-    """Drum hits as step strings per bar in 3 lanes (low/snare/hat bands), max 16 bars. Paste into pattern_write.
-    Best on an isolated drum source: 'track:<drum track>' after render(stems=True), or 'ref:drums'. On a full mix
-    ('render', 'ref') the lanes are band activity, so bass, pads and leads also register as hits."""
+    """Transcribe drum hits as step strings per bar in 3 lanes (low 30-120 Hz, snare 1-5 kHz, hat 7-16 kHz), 16 bars at
+    most; paste them into pattern_write. On a full mix ('render', 'ref') the lanes are band activity, so bass, pads and
+    leads also register as hits.
+
+    Args:
+        source: audio to read (default 'ref:drums'); best an isolated drum source: 'track:<drum track>' after
+            render(stems=True), or 'ref:drums'.
+        bars: [a, b] inclusive, at most 16; default the first 16 bars.
+        steps_per_beat: characters per beat (default 4 = 16ths; 3 for triplets).
+        sens: onset sensitivity (default 1.0); higher catches softer hits, lower keeps only strong ones.
+    """
     P = _load(project)
     txt = A.drums(*P.source(source, bars), bars, steps_per_beat, sens=sens)[1]
     if source in ('render', 'ref'):
@@ -2459,8 +2837,17 @@ def analyze_drums(project: str, source: str = 'ref:drums', bars: list = None, st
 @op()
 def analyze_envelope(project: str, source: str = None, bars: list = None, steps_per_beat: int = 4,
                      band: str = None) -> str:
-    """Level per step as digits 0-9 (max 8 bars); band = sub|bass|lowmid|mid|himid|air to isolate a range.
-    Reveals sidechain pumping, gating, note rhythm."""
+    """Show the level per step as digits 0-9 (9 = loudest in range), one line per bar, 8 bars at most. Reveals sidechain
+    pumping, gating, note rhythm. analyze_bars gives one level per bar; analyze_drums turns onsets into hits.
+
+    Args:
+        source: audio to read: render, ref, ref:<stem>, track:<name>, sound:<name> or a file; default ref, else your
+            last render.
+        bars: [a, b] inclusive, at most 8; default the first 8 bars.
+        steps_per_beat: steps per beat (default 4 = 16ths).
+        band: read one range only: sub (20-60 Hz), bass (60-250), lowmid (250-500), mid (500-2k), himid (2k-6k), air
+            (6k-16k); default the whole spectrum.
+    """
     P = _load(project)
     return A.envelope(*P.source(source, bars), bars, steps_per_beat, band=band)[1]
 
@@ -2476,7 +2863,18 @@ def _window(g, span, t0, t1):
 
 @op()
 def analyze_spectrum(project: str, source: str = None, span: list = None, t0: float = None, t1: float = None) -> str:
-    """1/3-octave levels + strongest peaks (with note names) over a window. Window: span=[a, b] in fractional bars, end exclusive (span=[5, 6] = all of bar 5, [5, 5.25] = its first beat), or bars=[a, b] inclusive like the other analysis tools, or t0/t1 in seconds."""
+    """Show 1/3-octave levels and the strongest peaks (with note names) over one window of a source. Reach for it to see
+    where the energy sits in one moment (a bump in the low mids, a missing top); analyze_timbre describes a sound's
+    character, analyze_bars gives band levels per bar. The window: span, or bars=[a, b] inclusive like the other
+    analysis tools, or t0/t1.
+
+    Args:
+        source: audio to read: render, ref, ref:<stem>, track:<name>, sound:<name> or a file; default ref, else your
+            last render.
+        span: [a, b] in fractional bars, end exclusive ([5, 6] = all of bar 5, [5, 5.25] = its first beat).
+        t0: the window's start in seconds into the source file (used with t1 when there is no span).
+        t1: the window's end in seconds into the source file.
+    """
     P = _load(project)
     path, g = P.source(source, span=span)
     a, b = _window(g, span, t0, t1)
@@ -2486,7 +2884,17 @@ def analyze_spectrum(project: str, source: str = None, span: list = None, t0: fl
 @op()
 def analyze_timbre(project: str, source: str = None, span: list = None, t0: float = None, t1: float = None) -> str:
     """Describe the sound in a window: envelope, pitch, harmonic profile -> waveform guess, brightness/filter,
-    noisiness, stereo width. Use on isolated sounds (stems, sound bank, soloed tracks) for sound design. Window: span=[a, b] in fractional bars, end exclusive (span=[5, 6] = all of bar 5, [5, 5.25] = its first beat), or bars=[a, b] inclusive like the other analysis tools, or t0/t1 in seconds."""
+    noisiness, stereo width. Use on isolated sounds (stems, sound bank, soloed tracks) for sound design;
+    analyze_spectrum gives the band levels alone. The window: span, or bars=[a, b] inclusive like the other analysis
+    tools, or t0/t1.
+
+    Args:
+        source: audio to read: render, ref, ref:<stem>, track:<name>, sound:<name> or a file; default ref, else your
+            last render.
+        span: [a, b] in fractional bars, end exclusive ([5, 6] = all of bar 5, [5, 5.25] = its first beat).
+        t0: the window's start in seconds into the source file (used with t1 when there is no span).
+        t1: the window's end in seconds into the source file.
+    """
     P = _load(project)
     path, g = P.source(source, span=span)
     a, b = _window(g, span, t0, t1)
@@ -2495,15 +2903,28 @@ def analyze_timbre(project: str, source: str = None, span: list = None, t0: floa
 
 @op()
 def analyze_formants(project: str, source: str = 'ref:vocals', bars: list = None, steps_per_beat: int = 2) -> str:
-    """Vowel view of a voice: LPC formants F1/F2/F3 per step and the nearest vowel (max 8 bars). Use it to see what
-    a vocal part is saying/singing and to match a vocoder / formant sound to it."""
+    """Show the vowels of a voice: LPC formants F1/F2/F3 per step and the nearest vowel, 8 bars at most. Use it to see
+    what a vocal part is saying/singing and to match a vocoder / formant sound to it.
+
+    Args:
+        source: audio to read (default 'ref:vocals'): render, ref, ref:<stem>, track:<name>, sound:<name> or a file.
+        bars: [a, b] inclusive, at most 8; default the first 8 bars.
+        steps_per_beat: cells per beat (default 2 = eighths).
+    """
     P = _load(project)
     return A.formants(*P.source(source, bars), bars, steps_per_beat)[1]
 
 
 @op()
 def analyze_key(project: str, source: str = None, bars: list = None) -> str:
-    """Key estimate (Krumhansl) over the whole source or bars [a, b]."""
+    """Estimate the key (Krumhansl profiles on chroma) of a source, with two runners-up. analyze_chords reads the chords
+    bar by bar.
+
+    Args:
+        source: audio to read: render, ref, ref:<stem>, track:<name>, sound:<name> or a file; default ref, else your
+            last render.
+        bars: [a, b] inclusive; default the whole source.
+    """
     P = _load(project)
     path, g = P.source(source, bars)
     if bars:
@@ -2514,10 +2935,19 @@ def analyze_key(project: str, source: str = None, bars: list = None) -> str:
 @op()
 def compare(project: str, a: str = 'render', b: str = 'ref', bars: list = None, offset_b: float = 0.0,
             detail: int = 8) -> str:
-    """Compare two sources bar by bar on the project grid (default: your render vs the reference). Scores:
-    chroma_sim, rhythm_corr, band dB deltas, log-mel L1, plus the worst bars and advice. Compare stems too:
-    a='track:bass', b='ref:bass'. Reach for it when a reference is set (as a target or as inspiration) and a draft
-    is about to go to the person, or they say it is not like the reference; render's reply says when it last ran."""
+    """Compare two sources bar by bar on the project grid (default: your render vs the reference). Scores: chroma_sim,
+    rhythm_corr, band dB deltas, log-mel L1, plus the worst bars and advice. Reach for it when a reference is set (as a
+    target or as inspiration) and a draft is about to go to the person, or they say it is not like the reference;
+    render's reply says when it last ran. cmp_run stores a deeper comparison (every stem, every 16th) to drill into;
+    align measures timing.
+
+    Args:
+        a: the source scored (default 'render'); any analysis source, e.g. 'track:bass'.
+        b: what it is scored against (default 'ref'), e.g. 'ref:bass'.
+        bars: [a, b] inclusive; default from the first bar, 200 bars at most.
+        offset_b: seconds that B's bar 1 sits later than A's (default 0), when B starts at another time.
+        detail: how many of the worst bars to list (default 8).
+    """
     P = _load(project)
     (pa, ga), (pb, gb) = P.source(a, bars), P.source(b, bars)
     out = A.compare(pa, pb, ga, bars, offset_b + gb.offset - ga.offset, detail=detail)[1]
@@ -2529,8 +2959,16 @@ def compare(project: str, a: str = 'render', b: str = 'ref', bars: list = None, 
 
 @op()
 def align(project: str, a: str = 'render', b: str = 'ref', bars: list = None, band: str = None) -> str:
-    """Timing lag between two sources (onset cross-correlation, optionally in one band e.g. band='sub' for kicks).
-    Use it to line a render up with the reference: project_set(offset_sec = offset_sec + lag)."""
+    """Measure the timing lag between two sources (onset cross-correlation, within 300 ms either way). Use it to line a
+    render up with the reference: project_set(offset_sec = offset_sec + lag). compare scores the content instead.
+
+    Args:
+        a: the source taken as the timing base (default 'render').
+        b: the source whose lag is measured (default 'ref'); negative = B earlier.
+        bars: [a, b] inclusive window; default the whole files.
+        band: measure one band only: sub, bass, lowmid, mid, himid or air (band='sub' for kicks); default the whole
+            spectrum.
+    """
     P = _load(project)
     (pa, g), (pb, gb) = P.source(a, bars), P.source(b, bars)
     t0, t1 = (g.bar_time(bars[0]), g.bar_time(bars[1] + 1)) if bars else (None, None)
@@ -2544,16 +2982,27 @@ def align(project: str, a: str = 'render', b: str = 'ref', bars: list = None, ba
 def spectrogram(project: str, source: str = None, bars: list = None, out: str = None, seconds: list = None,
                 f_lo: float = None, f_hi: float = None, words: list = None, ruler: bool = False) -> str:
     """Write a mel spectrogram PNG with bar lines (the one non-text view). Returns the PNG path. A picture for the
-    person to look at AND mark is exam_picture_round, not a PNG: they flip between the two and pin what differs.
-    For eyes (zoomed on one sound, to compare two by picture): seconds=[t0, t1] inside bars (or the source), the band
-    f_lo..f_hi Hz, ruler=True (ms from the window start), words=[{'w', 't0', 't1'}] in s. That picture sits on a fixed
-    plot box, so two of the same window line up pixel for pixel, and a .json beside it maps a pixel to (s, Hz).
-    Zoom early, not as a last resort, when: the person names a texture (robotic, digital, bitcrushed, smeared,
-    gargle, old TTS, cut off, pre-delay, reversed, phaser); the numbers say close but the ear says no; the sound is a
-    voice, sung words or a played instrument; two rounds passed without progress; or to see that a fix made its spot
-    fade. Draw the reference and yours on the same window, two ways (a few ms around an edge; a whole word or note for
-    texture; sound_zoom draws both in one picture), and read them one above the other (references/listening.md,
-    "When to zoom"). Where yours differs beyond the reference's own spread: sound_zoom_diff."""
+    person to look at AND mark is exam_picture_round, not a PNG: they flip between the two and pin what differs. Any of
+    f_lo, f_hi, words or ruler gives the picture for eyes (zoomed on one sound, to compare two by picture): it sits on a
+    fixed plot box, so two of the same window line up pixel for pixel, and a .json beside it maps a pixel to (s, Hz).
+    Zoom early, not as a last resort, when: the person names a texture (robotic, digital, bitcrushed, smeared, gargle,
+    old TTS, cut off, pre-delay, reversed, phaser); the numbers say close but the ear says no; the sound is a voice,
+    sung words or a played instrument; two rounds passed without progress; or to see that a fix made its spot fade. Draw
+    the reference and yours on the same window, two ways (a few ms around an edge; a whole word or note for texture;
+    sound_zoom draws both in one picture), and read them one above the other (references/listening.md, "When to zoom").
+    Where yours differs beyond the reference's own spread: sound_zoom_diff.
+
+    Args:
+        source: audio to read: render, ref, ref:<stem>, track:<name>, sound:<name> or a file; default ref, else your
+            last render.
+        bars: [a, b] inclusive; default the whole source.
+        out: the PNG's path, relative to the project; default renders/spec_<source>_<first bar or all>.png.
+        seconds: [t0, t1] in seconds from the start of bars (or of the source): zoom on one sound.
+        f_lo: the lowest Hz drawn, for the eye picture (default 0).
+        f_hi: the highest Hz drawn, for the eye picture (default 16000).
+        words: [{'w', 't0', 't1'}] in s: each word's start drawn and named (eye picture).
+        ruler: True draws a ruler in ms from the window's start (eye picture).
+    """
     P = _load(project)
     path, g = P.source(source, bars)
     a, b = (g.bar_time(bars[0]), g.bar_time(bars[1] + 1)) if bars else (0.0, None)
@@ -2571,8 +3020,13 @@ def spectrogram(project: str, source: str = None, bars: list = None, out: str = 
 
 @op(mutates=True)
 def separate(project: str, source: str = 'ref', model: str = 'htdemucs_ft') -> str:
-    """Split a source into drums/bass/other/vocals stems with demucs (GPU if available). For 'ref' the stems become
-    'ref:drums' etc."""
+    """Split a source into drums/bass/other/vocals stems with demucs (GPU if available), into <project>/stems/<file
+    name>/. For 'ref' the stems become 'ref:drums' etc.; project_set(reference_stems=) takes stems separated elsewhere.
+
+    Args:
+        source: the audio to split (default 'ref'); any analysis source or a file.
+        model: a demucs model name (default 'htdemucs_ft', four fine-tuned models; 'htdemucs' is one, faster).
+    """
     from .separate import separate as sep, uses_gpu
     P = _load(project)
     path = P.resolve_audio(source)
@@ -2589,25 +3043,32 @@ def separate(project: str, source: str = 'ref', model: str = 'htdemucs_ft') -> s
 
 @op()
 def machine_status(project: str = None) -> str:
-    """The shared machine before anything heavy (a render over a minute, separate, mimic_measure, a fit, Blender,
+    """Show the shared machine before anything heavy (a render over a minute, separate, mimic_measure, a fit, Blender,
     whisper): GPU heat and throttling, CPU, free memory, every heavy job running now in any session, and whether a new
-    GPU or CPU job may start, free commit and disk (each running job's memory, OVER when past what it declared).
-    Heavy ops check it themselves and refuse with the reason; run commands outside ismail through
-    `python -m ismail.machine run --gpu|--cpu [--mem GB] [--disk GB] -- <command>` so they take a slot too."""
+    GPU or CPU job may start, free commit and disk (each running job's memory, OVER when past what it declared). Heavy
+    ops check it themselves and refuse with the reason; run commands outside ismail through `python -m ismail.machine
+    run --gpu|--cpu [--mem GB] [--disk GB] -- <command>` so they take a slot too.
+
+    Args:
+        project: not used: the board covers the whole machine.
+    """
     return machine.board()
 
 
 @op()
 def machine_disk(top: int = 12) -> str:
-    """Where the disk went, when the board says disk LOW or a heavy job waits on disk: each drive's free space and
-    pagefile, the biggest folders under songs/ with their growth since the last daily snapshot, the reclaim folder
-    at the root of the drive (D:\\_reclaim on Windows) with each of its folders and their sizes, any old per-song
-    songs/*/_reclaim folders, and the folders beyond songs/ with their daily growth (a call walks them for 20 s at
-    most and the next call carries on, so the first look at a whole drive can take a few calls). To free space, move
-    a project's finished intermediates (caches, old renders, uncut takes) with ismail.reclaim.move(path, what) or
-    `python -m ismail.reclaim move <path> <what>`: they land in <root>/_reclaim/<what>_<date>/, keeping their path
-    from the drive root, with a manifest.json (ledger:M229). Tell the user; never delete: the user deletes the
-    folder."""
+    """Show where the disk went, when the board says disk LOW or a heavy job waits on disk: each drive's free space and
+    pagefile, the biggest folders under songs/ with their growth since the last daily snapshot, the reclaim folder at
+    the root of the drive (D:\\_reclaim on Windows) with each of its folders and their sizes, any old per-song
+    songs/*/_reclaim folders, and the folders beyond songs/ with their daily growth (a call walks them for 20 s at most
+    and the next call carries on, so the first look at a whole drive can take a few calls). To free space, move a
+    project's finished intermediates (caches, old renders, uncut takes) with ismail.reclaim.move(path, what) or `python
+    -m ismail.reclaim move <path> <what>`: they land in <root>/_reclaim/<what>_<date>/, keeping their path from the
+    drive root, with a manifest.json (ledger:M229). Tell the user; never delete: the user deletes the folder.
+
+    Args:
+        top: how many of the biggest folders under songs/ to list (default 12).
+    """
     return machine.disk_text(top)
 
 
@@ -2615,8 +3076,13 @@ def machine_disk(top: int = 12) -> str:
 
 @op()
 def batch(project: str, ops: list, stop_on_error: bool = True) -> str:
-    """Run many ops in order: ops = [{"op": "notes_write", "track": ..., ...}, ...] (project is implied).
-    Mutations are atomic: if one fails the project is restored to its state before the batch. Returns each op's output."""
+    """Run many ops in order on one project, in one call. Returns each op's output.
+
+    Args:
+        ops: [{"op": "notes_write", "track": ..., ...}, ...]; the project is implied, and batch cannot hold a batch.
+        stop_on_error: True (default) makes it atomic: at the first failure the project is restored to its state before
+            the batch; False runs on and lists each error.
+    """
     P = _load(project)
     backup = json.dumps(P.d)
     out = []

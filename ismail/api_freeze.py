@@ -19,15 +19,22 @@ def track_freeze(project: str, tracks: list, into: str = 'frozen', bars: list = 
                  wait: str = '10m') -> str:
     """Render some tracks into one audio track a live deck can play: their mix as the studio renders it (notes,
     placed audio, each track's effects, fader, pan and automation), without the buses they send to or play
-    through and without the master chain. Reach for it when a deck has too many tracks to render live, or when a
-    part is placed audio (a live deck plays audio tracks, not audio placed on a track with notes). The new track
-    `into` holds one clip of sounds/frozen_<into>.wav: bar `a` at 0 s of the file, the song's tempo, its tail at
-    the end. A send every frozen track makes at the same level comes over as the frozen track's send, and a bus
-    they all play through becomes its output; the reply names what did not. bars=[a, b]: only those bars (a deck
-    section); default the whole song. originals: 'mute' (default; the song then sounds as before, with the parts
-    played from the frozen file) or 'keep'. Freezing into a frozen track again replaces it: its audio, and the
-    tracks the last freeze muted come back on unless frozen again; its own fader, pan and effects stay. wait:
-    stand in line this long when the machine is busy (as render)."""
+    through and without the master chain. Changes the song: adds or replaces the frozen track and its file. Reach
+    for it when a deck has too many tracks to render live, or when a part is placed audio (a live deck plays audio
+    tracks, not audio placed on a track with notes). The new track holds one clip of sounds/frozen_<into>.wav: the
+    first bar at 0 s of the file, the song's tempo, its tail at the end. A send every frozen track makes at the same
+    level comes over as the frozen track's send, and a bus they all play through becomes its output; the reply
+    names what did not. Freezing into a frozen track again replaces it: its audio, and the tracks the last freeze
+    muted come back on unless frozen again; its own fader, pan and effects stay.
+
+    Args:
+        tracks: the track names to freeze (one name is taken as a list of one).
+        into: the frozen track's name (default 'frozen'); an existing track must be a frozen one.
+        bars: [a, b]: only those bars (a deck section); default the whole song.
+        originals: 'mute' (default; the song sounds as before, the parts played from the frozen file) or 'keep'.
+        wait: when the machine is busy, stand in line this long ('10m' default, '0' refuses at once), as render
+            does.
+    """
     from .render import Renderer, RenderError
     from . import fx as fxmod, instruments as inst_mod
     P = _load(project)

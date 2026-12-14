@@ -50,15 +50,26 @@ def _name(src):
 @op()
 def sound_zoom(project: str, source: str = None, bars: list = None, seconds: list = None, f_lo: float = 0.0,
                f_hi: float = 16000.0, words: list = None, ruler: bool = True, out: str = None) -> str:
-    """One time x frequency box of a sound at two resolutions, stacked in one PNG: time-sharp on top (256-point
+    """Draw one time x frequency box of a sound at two resolutions, stacked in one PNG: time-sharp on top (256-point
     window, 32-sample hop at 44.1 kHz: pulses, onsets, stripes, a boundary that sits 50 ms early) and
     frequency-sharp below (2048-point: harmonics, formant ridges). Reach for it when you need to zoom into one word,
     hit or note and see both its timing and its harmonics, or when spectrogram's single view blurs the edge you are
-    looking for. Same arguments as spectrogram's eye mode: seconds=[t0, t1] inside bars (or the file), the band
-    f_lo..f_hi Hz, words=[{'w', 't0', 't1'}] in s, a ruler in ms. Both panels sit on spectrogram's fixed plot box,
-    so a box has the same pixels in each (one panel lower) and a .json beside the PNG maps a pixel to (s, Hz) in
-    either panel. Draw the reference and yours on the same window and read them side by side; sound_zoom_diff
-    finds where they differ beyond the reference's own spread."""
+    looking for. Same arguments as spectrogram's eye mode. Both panels sit on spectrogram's fixed plot box, so a box
+    has the same pixels in each (one panel lower) and a .json beside the PNG maps a pixel to (s, Hz) in either
+    panel. Draw the reference and yours on the same window and read them side by side; sound_zoom_diff finds where
+    they differ beyond the reference's own spread, region_measure gives a box's power in dB.
+
+    Args:
+        source: audio to draw: render, ref, ref:<stem>, track:<name>, sound:<name> or a file path; default the
+            reference if the project has one, else your render.
+        bars: [a, b] inclusive song bars; default the whole file.
+        seconds: [t0, t1] in s, inside bars when given, else in the file.
+        f_lo: lowest frequency drawn, Hz.
+        f_hi: highest frequency drawn, Hz.
+        words: [{'w': word, 't0': s, 't1': s}, ...] word boxes to label; default none.
+        ruler: True draws a ruler in ms.
+        out: PNG path (relative = the project); default renders/zoom_<source>_<t0>.png.
+    """
     P = _load(project)
     path, a, b = _window(P, source, bars, seconds)
     outp = _out(P, out, f"zoom_{_name(source or 'src')}_{a:.2f}")
@@ -107,26 +118,37 @@ def hot_spots(D, top=6):
 def sound_zoom_diff(project: str, test: str, refs: list, seconds: list = None, ref_seconds: list = None,
                     f_lo: float = None, f_hi: float = None, word: str = None, anchor: int = 0, debias: bool = True,
                     level_lufs: float = -25.0, top: int = 6, params: dict = None, out: str = None) -> str:
-    """Where a sound differs from what it should match, beyond the reference's own take-to-take spread: hot-spot
-    text first (scale, band, quarter of the word, brighter or darker, z, the control rate in the same cell), then a
-    PNG (at most 1600 px) of the test above the anchor take with the spots outlined. Reach for it when you need to
-    find where my render, synth or copy differs from the real takes, which part of a word is wrong, or whether a
-    fix closed a spot.
-    test: the source under test; refs: >= 3 sources, takes of the same words (3 give the spread; a 4th makes the
-    own-source control: each take in the test's place, judged by the takes that are neither). With 3 the spots are
-    listed uncontrolled and none is counted; with fewer it refuses, as there is no absolute threshold to fall back on. seconds: [t0, t1] of the word in test (s in the file; None =
-    the whole file); ref_seconds: one [t0, t1] per ref (default: test's, for a clip timed from a take). anchor: the
-    ref the test is compared with. f_lo/f_hi: list spots only in this band (Hz). level_lufs: every clip is set to
-    this loudness first, then kept under a 0.89 peak (whole file, vox's loud at -25 LUFS); None when you
-    level-matched them yourself. Cut long
-    files to the line first: the level match and the spread assume one line of words.
+    """Find where a sound differs from what it should match, beyond the reference's own take-to-take spread:
+    hot-spot text first (scale, band, quarter of the word, brighter or darker, z, the control rate in the same
+    cell), then a PNG (at most 1600 px) of the test above the anchor take with the spots outlined. Reach for it when
+    you need to find where my render, synth or copy differs from the real takes, which part of a word is wrong, or
+    whether a fix closed a spot; sound_zoom only draws, region_measure sizes one box.
+    refs needs >= 3 takes of the same words: 3 give the spread; a 4th makes the own-source control (each take in
+    the test's place, judged by the takes that are neither). With 3 the spots are listed uncontrolled and none is
+    counted; with fewer it refuses, as there is no absolute threshold to fall back on. Cut long files to the line
+    first: the level match and the spread assume one line of words.
     Measured on power (blur and band means of power, then dB), never on mean of dB. z is in units of the reference's
     own spread per time-frequency cell, at three scales: grain (cells), strokes, plumes. A spot counts only where the
     control lights its cell less often than the test does; every spot shows its control rate and whether it is beyond
-    every control spot in that cell. debias=True removes a smooth per-band offset, so a
-    deficit across a whole band is absorbed and does not show as a spot: for a band-wide level run debias=False or
-    read region_measure on the band. params: zoom.DEFAULTS overrides (z_thr, min_cells, top_spots, ...); the
-    defaults are the tested method."""
+    every control spot in that cell.
+
+    Args:
+        test: the sound under test: render, ref, ref:<stem>, track:<name>, sound:<name> or a file path.
+        refs: 3 or more sources, takes of the same words (4+ adds the control).
+        seconds: [t0, t1] of the word in test, s in the file; default the whole file.
+        ref_seconds: one [t0, t1] per ref; default test's seconds (for a clip timed from a take).
+        f_lo: list spots only above this, Hz; default no limit.
+        f_hi: list spots only below this, Hz; default no limit.
+        word: the word's text, to label the spots and the picture; default none.
+        anchor: index (0-based) of the ref the test is drawn and compared with.
+        debias: True removes a smooth per-band offset, so a band-wide deficit does not show as a spot: for a
+            band-wide level run debias=False or region_measure on the band.
+        level_lufs: every clip is set to this loudness first, then kept under a 0.89 peak (whole file); None when
+            you level-matched them yourself.
+        top: how many hot spots to list, at most 12.
+        params: zoom.DEFAULTS overrides (z_thr, min_cells, top_spots, ...); the defaults are the tested method.
+        out: PNG path (relative = the project); default renders/zoomdiff_<test>_<t0>.png.
+    """
     P = _load(project)
     refs = list(refs or [])
     if len(refs) < Z.MIN_REFS:
@@ -215,12 +237,24 @@ def sound_zoom_diff(project: str, test: str, refs: list, seconds: list = None, r
 @op()
 def region_measure(project: str, source: str = None, bars: list = None, seconds: list = None, f_lo: float = None,
                    f_hi: float = None, ref_f_lo: float = 0.0, ref_f_hi: float = None, level_lufs: float = None) -> str:
-    """Power in a zoom box (seconds [t0, t1], f_lo..f_hi Hz) in dB, and against a reference band over the same time
-    (default the whole spectrum, so 'share' is the box's part of the power at that moment). Reach for it when you
+    """Measure the power in one zoom box of a sound in dB, and against a reference band over the same time (default
+    the whole spectrum, so 'share' is the box's part of the power at that moment). Reads only. Reach for it when you
     need the level of one region of a sound: one word's hiss, one band in one moment, a band-wide level that
     sound_zoom_diff's de-bias absorbs, or whether a fix moved a box by the dB you meant. Measured on power (mean
     power per STFT cell, 1024-point window, 64-sample hop at 44.1 kHz), not on mean of dB. To compare two clips,
-    measure each with the same box and level_lufs=-25 (both set to one loudness first, as sound_zoom_diff does)."""
+    measure each with the same box and level_lufs=-25 (both set to one loudness first, as sound_zoom_diff does).
+
+    Args:
+        source: audio to measure: render, ref, ref:<stem>, track:<name>, sound:<name> or a file path; default the
+            reference if the project has one, else your render.
+        bars: [a, b] inclusive song bars; default the whole file.
+        seconds: [t0, t1] in s, inside bars when given, else in the file.
+        f_lo: the box's lowest frequency, Hz; default 0.
+        f_hi: the box's highest frequency, Hz; default half the sample rate.
+        ref_f_lo: the reference band's lowest frequency, Hz.
+        ref_f_hi: the reference band's highest frequency, Hz; default half the sample rate.
+        level_lufs: set the clip to this loudness first (whole file); default as it is.
+    """
     P = _load(project)
     path, a, b = _window(P, source, bars, seconds)
     y, sr = _mono(path)

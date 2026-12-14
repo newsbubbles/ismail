@@ -116,17 +116,25 @@ def _levels(st):
 def listen_start(streams: list = None, max_min: float = None, mic_ok: str | int | bool = None, label: str = None,
                  read_on_max: bool = True, project: str = None) -> str:
     """Start listening together: record what this computer plays while you and the person listen to a song and
-    talk about it. streams: 'speakers' (the default output, the default), 'loop:<device name part>', 'mic' or
-    'mic:<name part>'. A mic needs mic_ok=<the person's yes to it>: a phone voice note's id or a typed answer's line
-    number (phone_watch lists them), a VR voice note as vr:<scene>:<event id> (stage_events), or 'chat: <their exact
-    words>' (logged in ~/.ismail/mic_consent.jsonl); sent in the last 12 h, naming the mic, microphone, recording or
-    listening, and not a no (mic_ok=True is refused: ask them in words first). project: the
-    song's folder; the session goes in <project>/listen/ (left out: the running live set's folder, else
-    the listen.home setting, else _listen/ in the installed songs folder). It refuses a drive with under 2 GB free, and
-    stops by itself if the drive gets there. It stops by itself after max_min (90 min, 20 with a mic: then ask
-    whether to go on). While it runs: listen_heard (their words as they say them, with the live set's bar),
-    listen_peek (levels and the last 30 s), listen_mark (a moment), listen_note (their typed messages); listen_stop
-    ends it and reads it."""
+    talk about it, one session at a time, in the background. A mic needs the person's yes: a phone voice note or a
+    typed answer (phone_watch lists them), a VR voice note (stage_events), or their words in chat (logged in
+    ~/.ismail/mic_consent.jsonl); sent in the last 12 h, naming the mic, microphone, recording or listening, and not
+    a no (mic_ok=True is refused: ask them in words first). It refuses a drive with under 2 GB free, and stops by
+    itself if the drive gets there, or after max_min (then ask whether to go on). While it runs: listen_heard (their
+    words as they say them, with the live set's bar), listen_peek (levels and the last 30 s), listen_mark (a
+    moment), listen_note (their typed messages); listen_stop ends it and reads it.
+
+    Args:
+        streams: inputs to record: 'speakers' (the default output), 'loop:<device name part>', 'mic' or
+            'mic:<name part>' (listen_list(devices=True)); default ['speakers'].
+        max_min: minutes before it stops by itself, up to 240; default 90, or 20 with a mic.
+        mic_ok: the person's yes to the mic: a phone note's id or typed answer's line number,
+            vr:<scene>:<event id>, or 'chat: <their exact words>'. Needed only with a mic.
+        label: a short note shown in listen_list.
+        read_on_max: True reads the session in the background when it stops at max_min.
+        project: the song whose <project>/listen/ holds the session; default the running live set's folder, else
+            the listen.home setting, else _listen/ in the songs folder.
+    """
     streams = list(streams or ['speakers'])
     try:
         streams = [LI.check_spec(s) for s in streams]
@@ -201,8 +209,13 @@ def listen_start(streams: list = None, max_min: float = None, mic_ok: str | int 
 
 @op()
 def listen_peek(session: str = None) -> str:
-    """While listening: how long it has run, each input's level over the last 10 s, dropouts so far, and a quick
-    read of the last 30 s (tempo, loudness), to answer "what's this bit?" before it ends."""
+    """Show a running listening session so far: how long it has run, each input's level over the last 10 s,
+    dropouts, and a quick read of the last 30 s (tempo, loudness), to answer "what's this bit?" before it ends.
+    Reads only; listen_heard gives the words, listen_read the full reading after the stop.
+
+    Args:
+        session: a session's id or full path (listen_list); default the one recording now.
+    """
     d = _dir(session, want_live=True)
     st = _status(d)
     if st.get('state') not in ('starting', 'recording'):
@@ -245,11 +258,16 @@ def listen_peek(session: str = None) -> str:
 
 @op()
 def listen_heard(session: str = None, since: int = None, limit: int = 20) -> str:
-    """While listening with a mic: their words as they say them, a few seconds behind. Each line: its number, the
-    time since the session began and, when a live set runs, the bar it was said on (the bar they heard, as the
-    reading places it), then the words. since=<the last number you saw> gives only the newer lines (the reply ends
-    with the number to pass next); without it, the last `limit`. Chunks that could not be heard are said, never
-    skipped: the recording keeps them and listen_stop reads them again."""
+    """Show the person's words from a listening session with a mic, as they say them, a few seconds behind. Each
+    line: its number, the time since the session began and, when a live set runs, the bar it was said on (the bar
+    they heard, as the reading places it), then the words. Chunks that could not be heard are said, never skipped:
+    the recording keeps them and listen_stop reads them again. Reads only; listen_peek gives levels and tempo.
+
+    Args:
+        session: a session's id or full path (listen_list); default the one recording now, else the newest.
+        since: the last line number you saw: only newer lines (the reply ends with the number to pass next).
+        limit: without since, how many of the last lines.
+    """
     d = _dir(session)
     st = _status(d)
     if not st.get('mic'):
@@ -304,8 +322,14 @@ def listen_heard(session: str = None, since: int = None, limit: int = 20) -> str
 
 @op()
 def listen_mark(label: str = '', session: str = None, ago_s: float = 0.0) -> str:
-    """Mark a moment while listening ("this!", a drop, where they laughed): it lands on the session's clock, now or
-    ago_s seconds back. Cheaper than a note; the reading shows it on the timeline with its bar."""
+    """Mark a moment while listening ("this!", a drop, where they laughed): it lands on the running session's clock.
+    Cheaper than listen_note, which carries their words; the reading shows it on the timeline with its bar.
+
+    Args:
+        label: a few words for the moment; default none.
+        session: a session's id or full path (listen_list); default the one recording now.
+        ago_s: seconds back from now the moment was; default now.
+    """
     d = _dir(session, want_live=True)
     st = _status(d)
     if st.get('state') not in ('starting', 'recording'):
@@ -317,9 +341,16 @@ def listen_mark(label: str = '', session: str = None, ago_s: float = 0.0) -> str
 
 @op()
 def listen_note(text: str, session: str = None, ago_s: float = None) -> str:
-    """Add the person's typed message (their words as written) to the listening timeline. Typing takes time, so it
-    is placed over the window it took to type (about its length / 4 s, before now); ago_s: they said when ("that bit
-    20 seconds ago"), placed there, within 5 s either side."""
+    """Add the person's typed message (their words as written) to the running listening session's timeline. Typing
+    takes time, so it is placed over the window it took to type (about its length / 4 s, before now).
+    listen_mark marks a moment without words.
+
+    Args:
+        text: their message, as they wrote it.
+        session: a session's id or full path (listen_list); default the one recording now.
+        ago_s: when they said it was ("that bit 20 seconds ago"), seconds back; placed there, within 5 s either
+            side. Default the typing window.
+    """
     d = _dir(session, want_live=True)
     st = _status(d)
     if st.get('state') not in ('starting', 'recording'):
@@ -340,9 +371,15 @@ def listen_note(text: str, session: str = None, ago_s: float = None) -> str:
 
 @op()
 def listen_stop(session: str = None, read: bool = True, discard: bool = False) -> str:
-    """End a listening session. read=True reads it in the background (listen_read shows it). discard=True deletes it
-    unread, recordings and all: when the person says "delete that". On a session that stopped already, read=True
-    reads it again (after the speech server came back, say). session: its id, or its full path."""
+    """End a listening session and, by default, read it in the background (listen_read shows the reading). On a
+    session that stopped already it reads it again (after the speech server came back, say). discard deletes the
+    session from disk unread.
+
+    Args:
+        session: a session's id or full path (listen_list); default the one recording now, else the newest.
+        read: True reads it in the background; False leaves it unread (listen_stop later reads it).
+        discard: True deletes it unread, recordings and all: only when the person says "delete that".
+    """
     d = _dir(session)
     st = _status(d)
     L = []
@@ -404,10 +441,18 @@ def listen_stop(session: str = None, read: bool = True, discard: bool = False) -
 @op()
 def listen_read(session: str = None, part: str = 'summary', start: float = None, end: float = None,
                 limit: int = 60) -> str:
-    """The reading of a listening session (newest by default). part: 'summary' (inputs, cuts, stretches with
-    LUFS, LRA, true peak, BPM), 'timeline' (skips, changes, what was said, typed and marked, in order; start= and
-    end= in seconds since it began, up to limit lines), or 'stretch:<k>' (one stretch's grid and sections). Times
-    are minutes:seconds since the session began; a bar is in the stretch's own grid."""
+    """Read the reading of a stopped listening session (made by listen_stop). Reads only. Times are minutes:seconds
+    since the session began; a bar is in the stretch's own grid. While it records, listen_peek and listen_heard
+    show it instead.
+
+    Args:
+        session: a session's id or full path (listen_list); default the one recording now, else the newest.
+        part: 'summary' (inputs, cuts, stretches with LUFS, LRA, true peak, BPM), 'timeline' (skips, changes, what
+            was said, typed and marked, in order) or 'stretch:<k>' (one stretch's grid and sections).
+        start: with part='timeline', seconds since it began to start from; default the start.
+        end: with part='timeline', seconds since it began to end at; default the end.
+        limit: with part='timeline', most lines shown.
+    """
     d = _dir(session)
     st = _status(d)
     state = st.get('state')
@@ -429,8 +474,14 @@ def listen_read(session: str = None, part: str = 'summary', start: float = None,
 
 @op()
 def listen_list(devices: bool = False, n: int = 10) -> str:
-    """Listening sessions, newest first (id, state, length, mic or not), or with devices=True the inputs this
-    computer can record (the default speakers, other outputs as loop:<name>, mics as mic:<name>)."""
+    """List listening sessions, newest first (id, state, length, mic or not), or with devices=True the inputs this
+    computer can record. Reads only.
+
+    Args:
+        devices: True lists the inputs instead (the default speakers, other outputs as loop:<name>, mics as
+            mic:<name>).
+        n: how many sessions.
+    """
     if devices:
         try:
             return '\n'.join(LI.devices())

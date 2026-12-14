@@ -94,8 +94,14 @@ def phone_start(port: int = 8870, inbox: str = None) -> str:
     """Start the phone page server (idempotent): the live set in the person's pocket over the tailnet. It relays the
     newest live engine's master as an mp3 stream that keeps playing with the phone's screen off, and takes the
     person's taps and voice notes back, each stamped with the bar they heard. Never starts a set or plays sound here.
-    inbox: also write what they send to this file (default: the playing engine's <project>/notes/phone_inbox.jsonl).
-    Returns the address to give them. Read what they send with phone_listen, or watch the inbox file."""
+    Returns the address to give them. Read what they send with phone_watch or phone_listen; phone_restart reloads
+    new page code without dropping them, phone_stop ends it.
+
+    Args:
+        port: the local port to serve on; already running, the running server is kept.
+        inbox: also copy what they send to this file, as phone_route does; default only the playing engine's
+            <project>/notes/phone_inbox.jsonl.
+    """
     if _port():
         try:
             st = _call('status', timeout=5)
@@ -138,7 +144,7 @@ def phone_start(port: int = 8870, inbox: str = None) -> str:
 
 @op()
 def phone_stop() -> str:
-    """Stop the phone page server (the person's stream ends)."""
+    """Stop the phone page server: the person's stream ends and the page goes quiet. phone_restart keeps them on."""
     home, rec = _running()
     if rec is None:
         return 'the phone server was not running'
@@ -161,8 +167,12 @@ def phone_stop() -> str:
 def phone_restart(why: str = 'updating', when_idle: bool = False) -> str:
     """Restart the phone server (after a merge: it serves the new page code) without dropping the person: the page
     is told first ("updating, back in a few seconds"), reconnects the stream as soon as the server answers, and
-    reloads itself into the new page code when it is next on screen and idle. when_idle=True restarts only when
-    nobody is on the stream (otherwise it says so and does nothing)."""
+    reloads itself into the new page code when it is next on screen and idle. Not running, it just starts it.
+
+    Args:
+        why: the few words the page shows while it restarts (cut at 80 characters).
+        when_idle: True restarts only when nobody is on the stream; otherwise it says so and does nothing.
+    """
     if _port() is None:
         return phone_start()
     st = _call('status', timeout=10)
@@ -179,28 +189,35 @@ def phone_restart(why: str = 'updating', when_idle: bool = False) -> str:
 
 @op()
 def phone_status() -> str:
-    """Who is listening on the phone, the bar they hear and how far behind the room, the engine, the inbox, voice
-    notes waiting for transcription, and what the page shows. Also: the open panels (id, sender, priority, kind), the
-    panel the page shows now and since when, "exam in progress: <panel> for <sender> since <UTC time>" or "none",
-    and the last inbox line number (the `since` for phone_listen)."""
+    """Show the phone server's state, read only: who is listening, the bar they hear and how far behind the room,
+    the engine, the inbox, voice notes waiting for transcription, and what the page shows. Also: the open panels
+    (id, sender, priority, kind), the panel the page shows now and since when, "exam in progress: <panel> for
+    <sender> since <UTC time>" or "none", and the last inbox line number (the `since` for phone_listen).
+    phone_presence lists the agents, devices and unclaimed notes."""
     return _call('status')
 
 
 @op()
 def phone_listen(who: str, since: int = None, wait: float = 25, page: bool = False, lead: bool = False) -> str:
-    """The watcher: every inbox line after the cursor, never filtered by owner; the agent decides what is its own,
-    and exam_round lines (state started / finished, with the panel id, `for` and title) say when to keep quiet.
-    What the person sent from the phone, oldest first, as JSON {since, lines}: taps (love = cut a highlight,
-    change = change it up now, energy_up/energy_down, louder/quieter, pause/resume, start_set), mood (calm, steady,
-    lift, peak), voice (then voice_text with the words, same id), answer / exam (to phone_ask, phone_panel_show,
-    phone_exam), button (phone_buttons). Every line carries heard {bar, beat, of} (what they actually heard, not the
-    engine's now) and behind_s. who: your name (the page shows who is listening while you call at least every 90 s).
-    since: the last call's `since` (default: only new lines); wait: seconds to wait for one. Every line also
-    carries room {bar, of} (the engine's bar then, there even when the page is off the stream) and now (the piece).
-    page=True also returns the page's own actions (kind 'page': open with the device, listen, stop, hidden/visible,
-    scroll to a section, download, clip play, panel open/close, note start/end); phone_timeline reads them best.
-    lead=True: you are the team lead, so the heartbeat's alarms (an agent's watcher down while the person is live)
-    are addressed to you."""
+    """Read what the person sent from the phone after a cursor, once: every inbox line, never filtered by owner; the
+    agent decides what is its own, and exam_round lines (state started / finished, with the panel id, `for` and
+    title) say when to keep quiet. Reach for it for a one-off look; phone_watch is the standing watcher (it loops
+    this and keeps your cursor on disk), phone_timeline lays a session out on one clock.
+    Returns oldest first, as JSON {since, lines}: taps (love = cut a highlight, change = change it up now,
+    energy_up/energy_down, louder/quieter, pause/resume, start_set), mood (calm, steady, lift, peak), voice (then
+    voice_text with the words, same id), answer / exam (to phone_ask, phone_panel_show, phone_exam), button
+    (phone_buttons). Every line carries heard {bar, beat, of} (what they actually heard, not the engine's now),
+    behind_s, room {bar, of} (the engine's bar then, there even when the page is off the stream) and now (the piece).
+
+    Args:
+        who: your name; the page shows who is listening while you call at least every 90 s.
+        since: the inbox line to read after (the last call's `since`); default only lines that arrive from now.
+        wait: seconds to wait for a line when there is none yet; 0 returns at once.
+        page: True also returns the page's own actions (kind 'page': open, listen, stop, hidden/visible, scroll,
+            download, clip play, panel open/close, note start/end).
+        lead: True: you are the team lead, so the heartbeat's alarms (an agent's watcher down while the person is
+            live) are addressed to you.
+    """
     return _call('listen', timeout=float(wait or 0) + 15, who=who, since=since, wait=wait, page=page,
                  lead=lead or None)
 
@@ -212,18 +229,29 @@ def phone_claim(n: int, by: str, why: str = None) -> str:
     "yours: ..." (go ahead) or "taken: <agent> claimed note n at HH:MM: leave it to them" (do nothing with it).
     Every phone_listen and phone_watch line of a claimed note carries claimed {by, at}, and the person's page says
     "taken by <by>" under the note ("nobody has it yet" before anyone does). Claim the untagged notes
-    (no `for`) you will act on; a note with a `for` is already that agent's. by: your `who`. why: a few words
-    (e.g. 'passing to Marketing'). An untagged note nobody claims for 3 minutes is the team lead's by default."""
+    (no `for`) you will act on; a note with a `for` is already that agent's. An untagged note nobody claims for 3
+    minutes is the team lead's by default. phone_presence lists the unclaimed ones; hub_claim is the same for hub lines.
+
+    Args:
+        n: the note's inbox line number (its 'n' in the phone_watch or phone_listen line).
+        by: your name, the same `who` your phone_watch uses.
+        why: a few words shown with the claim, e.g. 'passing to Marketing'.
+    """
     return _call('claim', n=n, by=by, why=why)
 
 
 @op()
 def phone_presence(minutes: float = 60) -> str:
-    """Who is here, both sides, many to many. Agents: every agent that called the phone server in the last 90 s, and
-    whether its phone_watch is waiting now (watching) or it is busy between wakes. The person's devices: each page
-    (phone, computer, tablet, Quest) with its browser, open or asleep, last seen, and whether it is on the stream.
-    Then the person's untagged notes in the last `minutes` that nobody has claimed (LEAD marks one past 3 minutes:
-    the team lead's by default) and the recent claims. Read it before deciding whether a note is yours to pass on."""
+    """Show who is here on the phone server, both sides, many to many, read only. Agents: every agent that called the
+    phone server in the last 90 s, and whether its phone_watch is waiting now (watching) or it is busy between wakes.
+    The person's devices: each page (phone, computer, tablet, Quest) with its browser, open or asleep, last seen, and
+    whether it is on the stream. Then the person's untagged notes nobody has claimed (LEAD marks one past 3 minutes:
+    the team lead's by default), the expected watchers, any WATCHER DOWN, and the recent claims. Read it before
+    deciding whether a note is yours to pass on; phone_status is the server and stream, hub_presence the hub places.
+
+    Args:
+        minutes: how far back to list unclaimed notes and claims, in minutes.
+    """
     return _call('presence', minutes=minutes)
 
 
@@ -232,15 +260,27 @@ def phone_expect(who: str, why: str, minutes: float = 180, by: str = None) -> st
     """Say that `who`'s phone watcher must stay up for the next `minutes` (a set, a VR session, a jam): if it stops
     polling for 2 minutes, one alarm line goes to the lead's watcher (phone_watch lead=true) and the page tells the
     person who is not hearing them. Without it, an agent that watched in the last 30 min is expected anyway while the
-    person is in VR (the Quest page open) or on the stream. Call it at the start of the set or session; by: who set
-    it. phone_signoff(who) ends it."""
+    person is in VR (the Quest page open) or on the stream. Call it at the start of the set or session;
+    phone_signoff(who) ends it.
+
+    Args:
+        who: the agent whose watcher must stay up (its phone_watch `who`).
+        why: what it is for, a few words: 'a set', 'VR session', 'a jam'.
+        minutes: how long, 1 to 1440 minutes.
+        by: who set it; default `who`.
+    """
     return _call('expect', who=who, why=why, minutes=minutes, by=by)
 
 
 @op()
 def phone_signoff(who: str, why: str = None) -> str:
-    """You stop watching on purpose (your work is done, the set is over): no alarm when your watcher stops, and your
-    phone_expect ends. Watching again later counts as before."""
+    """Stop watching the phone on purpose (your work is done, the set is over): no alarm goes out when your watcher
+    stops, and your phone_expect ends. Watching again later counts as before.
+
+    Args:
+        who: your name, the `who` your phone_watch used.
+        why: a few words for the reply, e.g. 'set over'.
+    """
     return _call('signoff', who=who, why=why)
 
 
@@ -299,21 +339,28 @@ def _clip(d, limit=_LINE_CHARS):
 
 @op()
 def phone_watch(who: str, since: int = None, wait_min: float = 100, round: str = None, lead: bool = False) -> str:
-    """The standing phone watcher: blocks until the person sends something, returns it, and remembers its place. Run
-    it in the background (`python -m ismail phone_watch "who=<your role>"`), act on what it returns, and re-arm it
-    FIRST after every wake, before any other work. Never write your own watcher.
+    """Watch the phone as the standing watcher: blocks until the person sends something, returns it, and remembers
+    its place. Run it in the background (`python -m ismail phone_watch "who=<your role>"`), act on what it returns,
+    and re-arm it FIRST after every wake, before any other work. Never write your own watcher. phone_listen is one
+    look without a saved cursor; hub_watch watches the hub's places.
     It loops phone_listen(who, page=True) and returns every wanted line (a burst gathered with one more short look),
     oldest first, as JSON {lines, since, next}: nothing filtered by owner; only page telemetry (every page action but
     panel_close) and the 'voice' transcribing line (its words follow as voice_text) stay out.
     The cursor is saved per `who` (~/.ismail/phone/cursors/) only when it returns, so a killed watcher never
-    skips a line and a re-arm resumes where the last return left off. since: start after this inbox line instead.
-    With no saved cursor and no since it starts at the end of the inbox (history is never replayed) and says so.
-    wait_min: after this many minutes with nothing it returns {alive: true} so you re-arm and read phone_status (a
-    background task may be stopped at 2 hours). round=<card id prefix>: you let a round of someone else's cards run:
-    its lines are held (counted, not returned) and the watcher wakes on anything else, or 90 s after the round's last
-    line. A phone server restart is waited out (it looks again every 10 s).
-    lead=true: you are the team lead: the heartbeat's alarms (an agent's watcher down while the person is live) come
-    to you, and you wake that agent. An alarm addressed to another watcher does not wake you."""
+    skips a line and a re-arm resumes where the last return left off. With no saved cursor and no since it starts at
+    the end of the inbox (history is never replayed) and says so. A phone server restart is waited out (it looks
+    again every 10 s). An alarm addressed to another watcher does not wake you.
+
+    Args:
+        who: your role's name; it keys the saved cursor and shows on the page as listening.
+        since: start after this inbox line instead of the saved cursor.
+        wait_min: minutes with nothing before it returns {alive: true}, so you re-arm and read phone_status (a
+            background task may be stopped at 2 hours).
+        round: a card id prefix: you let a round of someone else's cards run; its lines are held (counted, not
+            returned) and it wakes on anything else, or 90 s after the round's last line.
+        lead: true: you are the team lead; the heartbeat's alarms (an agent's watcher down while the person is live)
+            come to you, and you wake that agent.
+    """
     notes = []
     if since is None:
         since = _cursor_load(who)
@@ -392,26 +439,42 @@ def phone_watch(who: str, since: int = None, wait_min: float = 100, round: str =
 
 @op()
 def phone_timeline(minutes: float = 15, kinds: list = None, limit: int = 200) -> str:
-    """A take of the phone session: everything from the phone in the last `minutes` on one clock, oldest first, one
-    line each: the time, the bar in the room (and what the phone heard), then what happened: the page's own actions
-    (opened, on which device; Listen and Stop; hidden and back; which section they scrolled to; downloads; clips
-    played; panels), taps, moods, voice notes with their length and what they said. A line '-- <piece>' marks where
-    the piece changed. Use it to lay what they said over what they did. kinds: only these (page, tap, mood, voice,
-    voice_text, answer, exam, button)."""
+    """Show a take of the phone session, read only: everything from the phone in the last `minutes` on one clock,
+    oldest first, one line each: the time, the bar in the room (and what the phone heard), then what happened: the
+    page's own actions (opened, on which device; Listen and Stop; hidden and back; which section they scrolled to;
+    downloads; clips played; panels), taps, moods, voice notes with their length and what they said. A line
+    '-- <piece>' marks where the piece changed. Use it to lay what they said over what they did; phone_listen and
+    phone_watch return the raw lines to act on.
+
+    Args:
+        minutes: how far back to look, in minutes.
+        kinds: only these line kinds (page, tap, mood, voice, voice_text, answer, exam, button); default all.
+        limit: at most this many lines, the newest kept.
+    """
     return _call('timeline', minutes=minutes, kinds=kinds, limit=limit)
 
 
 @op()
 def phone_say(text: str, speak: bool = False, pin: bool = False, buzz: bool = False, voice: str = None,
               sender: str = None, priority: str = None, override_grant: str = None) -> str:
-    """A caption on the phone. speak=True also says it into the stream (Kokoro, the music ducked under it), so they
-    hear it in their pocket: only to answer something they said, never unprompted. pin=True keeps it at the top
-    (a "since you left" summary). buzz=True vibrates the phone if the page is open. priority: 'needs you' (sorts
-    first and lights the corner key in the accent colour), 'normal' (the default) or 'low' (sorts last).
+    """Show a caption on the phone page (the last 20 are kept). Reach for it for anything the person only needs to
+    read; phone_ask and phone_panel_show are for something to decide, phone_unsay takes captions back.
+    Spoken, they hear it in their pocket: only to answer something they said, never unprompted. With nobody on the
+    stream it goes to the open page as a spoken clip instead.
     Refused: text naming a place or personal detail from the local private terms (rephrase it), and a yes/no
-    question ("should I merge ...?") that a standing grant already answers (act on the grant and say what you did;
-    override_grant='<why it does not fit>' asks anyway and logs the reason). phone.md, "Nothing personal on the
-    page" and "Don't ask for what is granted"."""
+    question ("should I merge ...?") that a standing grant already answers (act on the grant and say what you did).
+    phone.md, "Nothing personal on the page" and "Don't ask for what is granted".
+
+    Args:
+        text: the caption's words.
+        speak: True also says it into the stream (Kokoro, the music ducked under it).
+        pin: True keeps it at the top of the page (a "since you left" summary).
+        buzz: True vibrates the phone if the page is open.
+        voice: the Kokoro voice for speak; default af_heart.
+        sender: your name, shown with the caption and used to match standing grants.
+        priority: 'needs you' (sorts first, lights the corner key in the accent colour), 'normal' (default) or 'low'.
+        override_grant: '<why the standing grant does not fit>': asks anyway and logs the reason.
+    """
     guards.check_private(text)                    # first, so an override is never logged for text that cannot go
     g = guards.check_grant(text, guards.asks_yes_no(text), override_grant, 'phone_say', sender)
     return guards.with_note(_call('say', text=text, speak=speak, pin=pin, buzz=buzz, voice=voice, who=sender,
@@ -422,17 +485,27 @@ def phone_say(text: str, speak: bool = False, pin: bool = False, buzz: bool = Fa
 def phone_now(now: str = None, next: str = None, recording_why: str = None, mood: str = None,
               now_mark: str = None, next_mark: str = None, length: float = None, sections: list = None,
               into: float = None, now_of: list = None, sender: str = None) -> str:
-    """What the page shows as now playing and next up (default: read from the engine), and why recording is on or
-    off (the page always shows whether it is). '' clears a field. mood: set the mood chip (calm, steady, lift, peak).
-    now_mark/next_mark: a small mark beside the piece, so they know what they are hearing: 'loved' (one they loved
-    before, played again), 'replay' (played earlier, back again), 'new' (just made). Set it on every chapter change;
-    without one the page shows a heart when they tapped Love this while that piece played.
-    length: the piece's length in seconds and sections: [{'at_s': 0, 'label': 'intro'}, {'at_s': 64, 'label':
-    'drop'}, ...]: the page keeps a position line on screen (elapsed / length, the next section). into: seconds into
-    the piece now, when it did not start as its name went up.
+    """Set what the phone page shows as now playing and next up (default: read from the engine), and why recording
+    is on or off (the page always shows whether it is). Only the fields you pass change; '' clears one. Set the marks
+    on every chapter change; without one the page shows a heart when they tapped Love this while that piece played.
+    With length and sections the page keeps a position line on screen (elapsed / length, the next section).
     The now label expires when what it names stops, so a later script that never calls phone_now cannot leave a
-    stale name up: by default it is tied to the clips playing as it goes up and those that start in the next 2 bars;
-    now_of=[names] ties it to those clips, tracks or decks instead; now_of=[] leaves it up until replaced or cleared."""
+    stale name up: by default it is tied to the clips playing as it goes up and those that start in the next 2 bars.
+
+    Args:
+        now: the now playing label.
+        next: the next up label.
+        recording_why: why recording is on or off, a few words.
+        mood: the mood chip: calm, steady, lift or peak.
+        now_mark: a mark beside the now piece: 'loved' (loved before, played again), 'replay' (played earlier, back
+            again) or 'new' (just made); '' clears it.
+        next_mark: the same mark for the next piece.
+        length: the piece's length in seconds.
+        sections: [{'at_s': 0, 'label': 'intro'}, {'at_s': 64, 'label': 'drop'}, ...], at most 24.
+        into: seconds into the piece now, when it did not start as its name went up.
+        now_of: clip, track or deck names the now label is tied to; [] leaves it up until replaced or cleared.
+        sender: your name; accepted, but the page does not show it for now playing.
+    """
     return _call('now', now=now, next=next, recording_why=recording_why, mood=mood, now_mark=now_mark,
                  next_mark=next_mark, length=length, sections=sections, into=into, now_of=now_of, who=sender)
 
@@ -504,31 +577,43 @@ def phone_panel_show(panel_id: str = None, title: str = '', text: str = '', imag
                      inputs: list = None, wait: float = 0, sender: str = None, video: str = None,
                      video_wait: str = '10m', priority: str = None, link: str = None,
                      link_label: str = 'Open', override_grant: str = None) -> str:
-    """A panel over the phone page (the stage_panel_show shape): title, text, an image file, a video file, buttons
-    (labels), and inputs for a fuller answer: [{'id', 'kind': 'choice' (one of options) | 'check' (any of options) |
-    'toggle' (on or off) | 'text', 'label', 'options', 'optional'}]. A choice must be picked before a button sends
-    (unless 'optional': true). A tap arrives as kind 'answer' {id, answer, values: {input id: value}, for: sender};
-    Not now (on every panel) arrives as kind 'answer' with dismissed: true and answer null, which is not an answer.
-    wait=N blocks up to N seconds for it. Every panel has a record button: what they say on it arrives
-    as kind 'voice' and 'voice_text' with panel=<id> and for=<sender>, so pass sender (your name) to get it back.
-    video=<local file>: the person watches it playing inline in the panel, next to the panel's buttons, inputs and
-    voice reply (the video pauses when they start to record), so they can watch and then ask questions about it.
-    image=<local file>: a tap opens it full screen, where they can pinch to zoom and move around it.
-    Any agent that controls the phone may use it. A phone-sized copy (H.264 + AAC MP4, at most 720 px tall) is made
-    first, once per file and kept, inside the machine's cpu slot like any heavy job: video_wait is how long to stand
-    in line for the machine ('10m'; '0' refuses at once when it is busy). It needs ffmpeg.
-    priority: 'needs you' (sorts first, and the corner key takes the accent colour while it is open), 'normal' (the
-    default) or 'low' (sorts last).
-    link=<path>: a big button in the panel that opens a page of this server in the same tab; it must start with one
-    '/' (anything else is refused). The picture round is '/eye/<round>?from=phone' (see exam_picture_round), with
-    link_label naming the button.
+    """Show a panel on the phone page (the stage_panel_show shape): title, text, an image, a video, buttons and
+    inputs for a fuller answer. Send one only for something to decide; say everything else in a caption (phone_say).
+    phone_ask is a plain yes/no, phone_exam a blind listening exam, phone_panel_close takes any of them down.
     A panel never pops up: it shows as a message on the page's corner key (a short buzz), and the person opens it
-    when they choose, switches between open messages, or puts one back with Later. Send one only for something to
-    decide; say everything else in a caption.
+    when they choose, switches between open messages, or puts one back with Later. Any agent that controls the
+    phone may use it.
+    A tap arrives as kind 'answer' {id, answer, values: {input id: value}, for: sender}; Not now (on every panel)
+    arrives as kind 'answer' with dismissed: true and answer null, which is not an answer. Every panel has a record
+    button: what they say on it arrives as kind 'voice' and 'voice_text' with panel=<id> and for=<sender>.
+    A video plays inline next to the buttons, inputs and voice reply (it pauses when they start to record), so they
+    can watch and then ask about it. A phone-sized copy (H.264 + AAC MP4, at most 720 px tall) is made first, once
+    per file and kept, inside the machine's cpu slot like any heavy job; it needs ffmpeg. A tap on the image opens
+    it full screen, where they can pinch to zoom and move around it.
     Refused: a title, text, button or input naming a place or personal detail from the local private terms
     (rephrase it), and a yes/no or approve/deny panel (its buttons, or a choice's options, are yes and no words)
-    whose title or text a standing grant covers: act on the grant, then post a caption saying what you did.
-    override_grant='<why the grant does not fit>' shows it anyway and logs the reason (phone.md)."""
+    whose title or text a standing grant covers: act on the grant, then post a caption saying what you did (phone.md).
+
+    Args:
+        panel_id: the panel's id; the same id replaces that panel; default a new id (in the reply).
+        title: the panel's heading.
+        text: the panel's body text.
+        image: a local picture file shown in the panel.
+        buttons: button labels; default ['Send'] with inputs, else ['OK'].
+        inputs: [{'id', 'kind': 'choice' (one of options) | 'check' (any of) | 'toggle' | 'text', 'label', 'options',
+            'optional'}]; a choice must be picked before a button sends unless 'optional': true.
+        wait: seconds to block for the answer; 0 returns at once (the answer comes in the inbox).
+        sender: your name; pass it so the answer and the voice reply come back marked for you.
+        video: a local video file to play inline in the panel.
+        video_wait: how long to stand in line for the machine to make the video copy ('10m'; '0' refuses at once
+            when it is busy).
+        priority: 'needs you' (sorts first, the corner key takes the accent colour while open), 'normal' (default) or
+            'low' (sorts last).
+        link: a path on this server, starting with one '/', for a big button that opens it in the same tab; the
+            picture round is '/eye/<round>?from=phone' (exam_picture_round).
+        link_label: the link button's words.
+        override_grant: '<why the standing grant does not fit>': shows it anyway and logs the reason.
+    """
     guards.check_private(title, text, buttons, inputs, link_label)   # before an override is logged or a video copied
     g = guards.check_grant([title, text], guards.is_yes_no(buttons, inputs, f'{title} {text}'), override_grant,
                            'phone_panel_show', sender)
@@ -541,15 +626,29 @@ def phone_panel_show(panel_id: str = None, title: str = '', text: str = '', imag
 
 @op()
 def phone_panel_close(panel_id: str) -> str:
-    """Close a panel, question or exam on the phone."""
+    """Close one open panel, question or exam on the phone page (phone_panel_show, phone_ask or phone_exam), so the
+    person no longer sees it; an answer already sent stays in the inbox. Says so when no open panel has that id.
+
+    Args:
+        panel_id: the id the panel was shown with: phone_panel_show's panel_id, phone_exam's exam_id, or the id in
+            the show reply (phone_status lists the open ones).
+    """
     return _call('panel_close', panel_id=panel_id)
 
 
 @op()
 def phone_ask(text: str, wait: float = 0, sender: str = None, override_grant: str = None) -> str:
-    """A yes/no question on the phone; the answer arrives as kind 'answer'; wait=N blocks up to N seconds for it.
-    Refused when a standing grant already answers it (act on the grant, then say what you did in a caption;
-    override_grant='<why it does not fit>' asks anyway and logs the reason), or when it names a private term."""
+    """Ask the person a yes/no question on the phone, as a panel with yes and no buttons; the answer arrives as kind
+    'answer'. Reach for it for one plain yes/no; phone_panel_show takes other buttons, inputs, a picture or video.
+    Refused when a standing grant already answers it (act on the grant, then say what you did in a caption), or when
+    it names a private term.
+
+    Args:
+        text: the question.
+        wait: seconds to block for the answer; 0 returns at once (the answer comes in the inbox).
+        sender: your name; the answer comes back marked for you.
+        override_grant: '<why the standing grant does not fit>': asks anyway and logs the reason.
+    """
     guards.check_private(text)
     g = guards.check_grant(text, True, override_grant, 'phone_ask', sender)
     return guards.with_note(_call('ask', timeout=float(wait or 0) + 15, text=text, wait=wait, who=sender), g)
@@ -690,27 +789,43 @@ def phone_exam(title: str, clips: list, question: str = '', chips: list = None, 
                answers_path: str = None, exam_id: str = None, wait: float = 0, key: dict = None,
                secrets: list = None, check: bool = True, sender: str = None, floor: str = None,
                floor_from: str = None, measured: dict = None, unmeasured: str = None) -> str:
-    """A blind exam on the phone: clips [{label, path, note?}] each with a play button (the live stream pauses while
-    one plays, and rejoins live after), word chips to tick per clip, one choice (e.g. ['A is the record', 'B is the
-    record', "can't tell"] on a single pair), a note, and Submit. The answers arrive as kind 'exam' {id, answers},
-    and are appended to answers_path when given (the exam's own answers file, so no "done" is needed). Label clips
-    blind (A, B). It runs exam_check first and refuses on NOT READY: give key={label: class} and secrets=[source names] so the
-    blind-leak checks run too. check=False only when the person asked to see it anyway. On several pairs whose real
-    side moves, ask "real or fake?" per clip (chips): one overall "A or B is real" choice is refused (Nate, metal
-    round 3), and with check=False the reply still warns.
-    floor='auto' adds device floor pairs, the real clip against a 64 or 128 kb/s MP3 copy of itself or against
-    itself: the full set on the first floor round, then one rotating pair; 'full' gives the full set again (a new
-    listening device, or a floor answer that changed). Each costs a slot of the 5-6 pair budget. Clips must be
-    labelled 1A, 1B, 2A ...; they are renumbered around the floor pairs, and the reply (and <answers_path>.floor.json)
-    maps the new labels back to yours and says which side of each floor pair is the MP3. floor_from: the real clip
-    (default: the first clip keyed real, record or ref). A floor pair told apart more often than chance means the
-    phone and the ear separate even an MP3 copy; a floor never told apart means a "can't tell" on a real pair is
-    about the voice, not the device. The pre-flight checks your pairs only (a floor pair is one clip against itself,
-    in WAV beside clips of any format), and a refused exam uses up no floor round.
-    measured: what you measured before spending the person's ear, {clip label, pair number or 'all': the lines your
-    instruments gave, with their numbers}; or unmeasured='<why only the ear can tell>' (logged in ear_first.jsonl).
-    One of the two is required (the person, 10-16: measure first, then spend my ear). Either is kept beside the
-    answers (<answers_path>.measured.json) for the exam ledger."""
+    """Show a blind listening exam on the phone: clips each with a play button (the live stream pauses while one
+    plays, and rejoins live after), word chips to tick per clip, one choice, a note, and Submit. The answers arrive
+    as kind 'exam' {id, answers}. Reach for it to put a blind A/B round to the person's ear; phone_ask is one yes/no,
+    phone_panel_show a free panel, exam_check the pre-flight alone.
+    Label clips blind (A, B). It runs exam_check first and refuses on NOT READY. On several pairs whose real side
+    moves, ask "real or fake?" per clip (chips): one overall "A or B is real" choice is refused (Nate, metal round 3),
+    and with check=False the reply still warns.
+    Floor pairs put the real clip against a 64 or 128 kb/s MP3 copy of itself or against itself; each costs a slot
+    of the 5-6 pair budget. Clips must be labelled 1A, 1B, 2A ...; they are renumbered around the floor pairs, and the
+    reply (and <answers_path>.floor.json) maps the new labels back to yours and says which side of each floor pair is
+    the MP3. A floor pair told apart more often than chance means the phone and the ear separate even an MP3 copy; a
+    floor never told apart means a "can't tell" on a real pair is about the voice, not the device. The pre-flight
+    checks your pairs only (a floor pair is one clip against itself, in WAV beside clips of any format), and a
+    refused exam uses up no floor round.
+    One of measured or unmeasured is required (the person, 10-16: measure first, then spend my ear). Either is kept
+    beside the answers (<answers_path>.measured.json) for the exam ledger.
+
+    Args:
+        title: the exam's heading.
+        clips: [{label, path, note?}], one per clip, labelled blind (A, B, or 1A, 1B ... with floor).
+        question: the text under the title.
+        chips: words to tick per clip, e.g. ['real', 'fake'].
+        choices: one overall choice, e.g. ['A is the record', 'B is the record', "can't tell"] on a single pair.
+        answers_path: the exam's own answers file; answers and the card's voice notes are appended there (no "done"
+            needed). Default the inbox only.
+        exam_id: the exam's panel id; default a new one (in the reply).
+        wait: seconds to block for the answers; 0 returns at once.
+        key: {clip label: its class} (e.g. real, record, ref, or your fake's name) so the blind-leak checks run.
+        secrets: strings that would give the answer away (source names): checked in file names, tags and page text.
+        check: False skips the pre-flight, only when the person asked to see it anyway.
+        sender: your name; the answers and voice notes come back marked for you.
+        floor: 'auto' adds floor pairs (the full set on the first floor round, then one rotating pair); 'full' the
+            full set again (a new listening device, or a floor answer that changed). Default none.
+        floor_from: the real clip's path for the floor pairs; default the first clip keyed real, record or ref.
+        measured: {clip label, pair number or 'all': the lines your instruments gave, with their numbers}.
+        unmeasured: '<why only the ear can tell>' in a few words, instead of measured (logged in ear_first.jsonl).
+    """
     kept = _measured(title, clips, measured, unmeasured, exam_id, sender)
     record = None
     if floor:
@@ -764,18 +879,32 @@ def phone_exam(title: str, clips: list, question: str = '', chips: list = None, 
 @op()
 def phone_offer(path: str, label: str = None, auto: bool = False, title: str = None, album: str = None,
                 artist: str = None, sender: str = None) -> str:
-    """Offer a file for download on the phone (a render, a take, a PDF). auto=True starts it at once if the page is
-    open; otherwise it waits as a card with a Download button. label: what the card says, and the downloaded file's
-    name (readable words, not a slug). An mp3 goes out as a tagged copy (their file is never changed): title (default
-    the label), artist (default 'ismail'), album (the song or set), the date, and ismail with its GitHub link."""
+    """Offer a file for download on the phone page (a render, a take, a PDF), as a card with a Download button. An
+    mp3 goes out as a tagged copy (their file is never changed), with the date and ismail with its GitHub link.
+    Reach for it to hand over a finished file; phone_panel_show plays a video or shows a picture to decide on.
+
+    Args:
+        path: the local file to offer.
+        label: what the card says, and the downloaded file's name (readable words, not a slug); default the file name.
+        auto: True starts the download at once if the page is open.
+        title: an mp3's title tag; default the label.
+        album: an mp3's album tag (the song or set).
+        artist: an mp3's artist tag; default 'ismail'.
+        sender: your name (accepted; the card does not show it).
+    """
     return _call('offer', path=os.path.abspath(path), label=label, auto=auto, title=title, album=album, artist=artist,
                  who=sender)
 
 
 @op()
 def phone_buttons(buttons: list = None, sender: str = None) -> str:
-    """Extra buttons on the page, as data: [{'id': 'darker', 'label': 'darker'}, ...] or plain labels; [] or none
-    clears them. A tap arrives as kind 'button' {id, label, heard}."""
+    """Set extra standing buttons on the phone page, replacing the ones there; a tap arrives as kind 'button' {id,
+    label, heard}. Reach for them for actions the person may tap any time (darker, again); phone_panel_show asks once.
+
+    Args:
+        buttons: [{'id': 'darker', 'label': 'darker'}, ...] or plain labels; [] or none clears them.
+        sender: your name (accepted; the page does not show it).
+    """
     return _call('buttons', buttons=buttons or [], who=sender)
 
 
@@ -786,26 +915,39 @@ def phone_vibe(preset: str = None, ground: str = None, ink: str = None, accent: 
                hue_drift: float = None, at: str = None, ramp_beats: float = None, save: str = None, scene: str = None,
                cancel_moves: bool = False, react: dict = None, sender: str = None) -> str:
     """Set the phone page's look to fit the music, so the person feels you there (as the stage does in VR): change it
-    with the mood, on chapter changes. preset: a starting point (default, rain, calm, warm, night, peak), then any
-    part over it. ground/ink/accent: colours ('#rrggbb', 'rgb(r g b)', 'hsl(h s% l%)'); the ground stays dark, ink
-    on ground 7:1 and accent 3:1 or it is refused with what to change. heading: the face of the titles (archivo,
-    fraunces, playfair, cormorant, space grotesk, syne, unbounded, bebas, major mono). image: a picture file (a cover,
-    a Blender still, art another agent made) behind the page, blurred by `blur` px (0-40) and darkened by `dim`
-    (0.2-0.9); '' removes it. effect: none, rain, particles, pulse (breathes on the set's beat), grain, aurora, at
-    `intensity` 0-1. Changes fade over transition_ms. reset=True starts from the default skin; menu=True lists the
-    presets, faces and effects, the current vibe, the saved scenes and the scheduled moves.
-    layers: up to 3 effects at once, drawn in order, each a dict: effect, intensity, speed (0.1-4), density (0-1),
-    size (0.25-4), angle (rain's slant, -60-60), opacity, color, color2, blend (normal, add, screen, multiply,
-    overlay); e.g. [{'effect': 'aurora', 'speed': 0.5}, {'effect': 'rain', 'density': 0.9, 'angle': 25, 'blend':
-    'add'}]. effect= alone replaces them with one. hue_drift: degrees a minute the colours turn (0 still).
-    at='bar:N': the look lands on bar N as the phone hears it (a drop on its downbeat); each call with at= adds a
-    move, building on the last one, and they play in bar order; ramp_beats: fade into it over that many beats.
-    cancel_moves=True drops the scheduled ones. save='name' keeps the resulting look as a scene; scene='name'
-    starts from a saved one (then any part over it).
-    react: the set's own notes drive the page, each on the beat the phone hears it: {track: reaction} with flash,
-    glow, burst, sparks, drops or ring, or {track: {'do': 'glow', 'color': '#ff8844', 'amount': 0.8}}; 'qrq*'
-    matches every track starting qrq. E.g. {'kick': 'glow', 'qrq': 'sparks', 'stab': 'flash', 'piano': 'drops'}.
-    {} turns it off."""
+    with the mood, on chapter changes. Only the parts you pass change, over the current look. Colours are '#rrggbb',
+    'rgb(r g b)' or 'hsl(h s% l%)'; the ground stays dark, ink on ground 7:1 and accent 3:1, or it is refused with
+    what to change. Each call with at= adds a move, building on the last one, and they play in bar order.
+    phone_sounds sets the page's sounds; phone_now its labels.
+
+    Args:
+        preset: a starting point (default, rain, calm, warm, night, peak), then any part over it.
+        ground: the page's background colour (dark).
+        ink: the text colour.
+        accent: the colour of keys and marks.
+        heading: the titles' face: archivo, fraunces, playfair, cormorant, space grotesk, syne, unbounded, bebas, major
+            mono.
+        image: a picture file behind the page (a cover, a Blender still, art another agent made); '' removes it.
+        blur: the image's blur in px, 0-40.
+        dim: how dark the image is made, 0.2-0.9.
+        effect: one moving effect: none, rain, particles, pulse (breathes on the set's beat), grain, aurora; it
+            replaces the layers.
+        intensity: the effect's strength, 0-1.
+        transition_ms: how long changes fade, 0-5000 ms.
+        reset: True starts from the default skin instead of the current look.
+        menu: True only lists the presets, faces and effects, the current vibe, saved scenes and scheduled moves.
+        layers: up to 3 effects drawn in order, each {effect, intensity, speed 0.1-4, density 0-1, size 0.25-4, angle
+            -60-60, opacity, color, color2, blend (normal, add, screen, multiply, overlay)}.
+        hue_drift: degrees a minute the colours turn, -120 to 120; 0 still.
+        at: 'bar:N': the look lands on bar N as the phone hears it (a drop on its downbeat); default now.
+        ramp_beats: fade into the look over this many beats (0-64).
+        save: keep the resulting look as a scene under this name.
+        scene: start from this saved scene, then any part over it.
+        cancel_moves: True drops the scheduled moves.
+        react: {track: flash | glow | burst | sparks | drops | ring} or {track: {'do', 'color', 'amount'}}, on the
+            beat the phone hears; 'qrq*' matches tracks starting qrq; {} turns it off.
+        sender: your name (accepted; the page does not show it).
+    """
     return _call('vibe', preset=preset, ground=ground, ink=ink, accent=accent, heading=heading, image=image, blur=blur,
                  dim=dim, effect=effect, intensity=intensity, transition_ms=transition_ms, reset=reset or None,
                  menu=menu or None, layers=layers, hue_drift=hue_drift, at=at, ramp_beats=ramp_beats, save=save,
@@ -815,13 +957,19 @@ def phone_vibe(preset: str = None, ground: str = None, ink: str = None, accent: 
 @op()
 def phone_sounds(event: str = None, path: str = None, gain_db: float = 0.0, menu: bool = False,
                  sender: str = None) -> str:
-    """Give the phone page its sounds: a short sound you made with ismail (render it, keep it under 5 s and 1 MB:
-    wav, ogg or mp3) plays on its event, so the page sounds like the set (Nate: every sound on it is crafted, as a
-    design rule). event: message (a phone_say caption arrives), note_start, note_end, note_sent, error (these replace
-    the built-in tones), tap (any key that sends, unless it has its own), love, change, mood, offer, panel (a panel,
-    question or exam opens), chapter (the piece changes); the stage's earcon names work too (incoming, rec_start,
-    rec_stop, sent). path='' clears one. gain_db: -30 to +6 on the page.
-    An event with no sound stays silent. menu=True (or no event) lists the events and what each plays now."""
+    """Give the phone page its sounds: a short sound you made with ismail plays on its event, so the page sounds like
+    the set (Nate: every sound on it is crafted, as a design rule). One event per call; the page keeps it. An event
+    with no sound stays silent. phone_vibe sets the page's look.
+
+    Args:
+        event: message (a phone_say caption arrives), note_start, note_end, note_sent, error (these replace the
+            built-in tones), tap, love, change, mood, offer, panel, chapter; or the stage's incoming, rec_start,
+            rec_stop, sent.
+        path: the sound file: wav, ogg or mp3, at most 5 s and 1 MB; '' clears the event's sound.
+        gain_db: the sound's level on the page, -30 to +6 dB.
+        menu: True (or no event) lists the events and what each plays now, changing nothing.
+        sender: your name (accepted; the page does not show it).
+    """
     if path:
         path = os.path.abspath(path)
     return _call('sounds', event=event, path=path, gain_db=gain_db, menu=menu or None, who=sender)
@@ -829,25 +977,39 @@ def phone_sounds(event: str = None, path: str = None, gain_db: float = 0.0, menu
 
 @op()
 def phone_unsay(match: str = None, since: str = None, n: int = None) -> str:
-    """Take captions back off the phone page, its history and its pinned line: match='text' (several with '|',
-    case ignored), since='HH:MM' (today), or n=3 (the last three). Never put where the person lives, their name or
-    other personal details on the page: they may be recording the screen (the ops that show text refuse the terms
-    in ~/.ismail/private_terms.txt, or the file the setting guards.private_terms names, and the git email)."""
+    """Take captions back off the phone page, its history and its pinned line; give at least one of match, since or
+    n. A screenshot or recording already made keeps them. Never put where the person lives, their name or other
+    personal details on the page: they may be recording the screen (the ops that show text refuse the terms in
+    ~/.ismail/private_terms.txt, or the file the setting guards.private_terms names, and the git email).
+
+    Args:
+        match: take every caption containing this text (several with '|', case ignored).
+        since: take every caption since this time: 'HH:MM' today, or an ISO time.
+        n: take the last n captions.
+    """
     return _call('unsay', match=match, since=since, n=n)
 
 
 @op()
 def phone_hum(voice_id: str = None) -> str:
-    """Is a voice note a hum or a sung line, and where is the music he heard under it: any note (the latest when no
-    voice_id). A hum is told from the note itself (pitched, holding its notes, few words) and also arrives in the
-    inbox as kind 'hum'. Every note keeps the master the page played under it (<id>_ref.wav, from 3 s before to 2 s
-    after, with beat stamps): the music bleeding into the mic lines the note up with the beat he heard."""
+    """Check whether a voice note is a hum or a sung line, and show where the music he heard under it is. A hum is
+    told from the note itself (pitched, holding its notes, few words) and also arrives in the inbox as kind 'hum'.
+    Every note keeps the master the page played under it (<id>_ref.wav, from 3 s before to 2 s after, with beat
+    stamps): the music bleeding into the mic lines the note up with the beat he heard.
+
+    Args:
+        voice_id: the voice note's id (the 'id' of its voice line in the inbox); default the latest note.
+    """
     return _call('hum', voice_id=voice_id)
 
 
 @op()
 def phone_buzz(pattern: list = None) -> str:
-    """Vibrate the phone (if the page is open): pattern in ms, e.g. [200, 100, 200]."""
+    """Vibrate the phone, if the page is open. phone_say(buzz=True) buzzes with a caption.
+
+    Args:
+        pattern: vibrate and pause times in ms, alternating, e.g. [200, 100, 200] (the default).
+    """
     return _call('buzz', pattern=pattern)
 
 

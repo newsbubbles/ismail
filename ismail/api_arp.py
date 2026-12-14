@@ -12,28 +12,45 @@ def track_arp(project: str, track: str, pattern=None, degrees: list = None, note
               octave: list = None, cutoff=None, pan=None, transpose: int = None, key: str = None, scale=None,
               restart: str = None, swing: float = None, bars: list = None, write: bool = False,
               off: bool = False) -> str:
-    """Arpeggiate a track at render: its held chords (the notes written on it) play as steps, or an exact step list
-    over bars=[a, b]. The same core and settings as live_arp, so a part sounds the same played live and rendered.
+    """Set one track's arpeggiator: at render its held chords (the notes written on it) play as steps, or an exact
+    step list over bars. Changes the track's arp settings (with write, its notes). The same core and settings as
+    live_arp, so a part sounds the same played live and rendered; track_midi_fx shapes notes without stepping them.
     Any subset of settings changes only those; the first call starts with the defaults for the rest. The track's
     notes stay as written (notes_read shows the chords); the render plays the arp in their place within its bars.
-    Note source (one of): pattern 'up' (default), 'down', 'updown', 'downup', 'order' (the order the notes start,
-    low first in a chord), 'random', 'chord', or a list of held-note numbers ([1, 3, 2, 4]; 1 = the lowest, 0 = a
-    rest); degrees: scale steps above the lowest held note ([0, 2, 4, 7], needs key and scale); notes: an exact
-    step list 'A3 C4 E4 A4 | F3 A3 C4 F4', one bar per '|' group from bars[0], cycling (needs bars when the track
-    has no notes). rate: beats per step (default 0.25 = 16ths). octaves: 1 to 4 (default 1). key + scale: held
-    notes snap onto the scale; on a step list, key= moves it from the key it was given with, each note kept on its scale degree.
-    transpose: semitones. Per step (a number, or a list cycling on its own length; [] clears): gate (fraction of
-    a step, 0.5), velocity (1-127; default each note's own), accent (0/1: velocity 127), slide (0/1: the step
-    overlaps
-    the next, so a synth with mono and glide glides), octave (-3 to 3), cutoff (Hz: written as the instrument's
-    filter.cutoff on a synth or a sampler with a filter, else the track's first filter effect), pan (-1 to 1, as
-    the track's pan automation over the arp's bars). restart: 'key' (default: each chord starts the pattern
-    again), 'bar', 'off'. swing: 0 to 0.5 of a step. bars=[a, b]: where it plays (default the bars of the
-    track's notes). write=True writes the arp's notes into the track in place of the chords (and the cutoff and
-    pan as automation), and turns the arp off: plain notes to edit (undo brings the chords back). Outside the arp's
-    bars a written lane holds the value the track had at the write (an automation lane is held to the song's ends),
-    so a later track_set pan or filter change does not show there until that lane is changed (automation_set) or
-    cleared; the reply says which. off=True turns it off and keeps the chords."""
+    One note source at a time: pattern, degrees or notes. The per-step settings (gate, velocity, accent, slide,
+    octave, cutoff, pan) take a number, or a list cycling on its own length; [] clears. After write, outside the
+    arp's bars a written lane holds the value the track had at the write (an automation lane is held to the song's
+    ends), so a later track_set pan or filter change does not show there until that lane is changed
+    (automation_set) or cleared; the reply says which.
+
+    Args:
+        track: the track to arpeggiate; it needs an instrument.
+        pattern: 'up' (default), 'down', 'updown', 'downup', 'order' (as the notes start, low first in a chord),
+            'random', 'chord', or held-note numbers ([1, 3, 2, 4]; 1 = the lowest, 0 = a rest).
+        degrees: scale steps above the lowest held note ([0, 2, 4, 7]); needs key and scale.
+        notes: an exact step list 'A3 C4 E4 A4 | F3 A3 C4 F4', one bar per '|' group from bars[0], cycling (needs
+            bars when the track has no notes).
+        rate: beats per step, 1/64 to 4 (default 0.25 = 16ths, 1/3 = 8th triplets).
+        octaves: how many octaves up the pattern walks, 1 to 4 (default 1).
+        gate: per step: the note's length as a fraction of a step, 0.05 to 4 (default 0.5).
+        velocity: per step: 1-127; default each note's own.
+        accent: per step: 0/1; 1 plays at velocity 127.
+        slide: per step: 0/1; 1 overlaps the next step, so a synth with mono and glide glides.
+        octave: per step: octave shift, -3 to 3.
+        cutoff: per step: Hz (20 to 20000), written as the instrument's filter.cutoff on a synth or a sampler with
+            a filter, else the track's first filter effect.
+        pan: per step: -1 to 1, as the track's pan automation over the arp's bars.
+        transpose: semitones, -48 to 48 (default 0).
+        key: with scale, held notes snap onto the scale; on a step list, key moves it from the key it was given
+            with, each note kept on its scale degree.
+        scale: a scale name ('minor', 'dorian') or a list of semitones; used with key.
+        restart: 'key' (default: each chord starts the pattern again), 'bar' or 'off'.
+        swing: how late every second step comes, 0 to 0.5 of a step (default 0).
+        bars: [a, b]: the first and last bar it plays; default the bars of the track's notes.
+        write: True writes the arp's notes into the track in place of the chords (cutoff and pan as automation) and
+            turns the arp off: plain notes to edit (undo brings the chords back).
+        off: True turns the arp off and keeps the chords.
+    """
     P = _load(project)
     tr = P.track(track)
     bpb = P.bpb

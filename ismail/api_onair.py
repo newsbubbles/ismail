@@ -230,13 +230,19 @@ def silences(path, min_s=3.0, floor_db=-50.0, planned=None, grid=None, label=Non
 @op()
 def analyze_silence(project: str = None, source: str = 'render', min_s: float = 3.0, floor_db: float = -50.0,
                     planned: list = None) -> str:
-    """Silent stretches in audio of any length: every stretch of min_s seconds or more (default 3) whose rms per
-    100 ms stays under floor_db (default -50 dBFS), with start and end times (and bars for a project source).
-    source: render | ref | track:<name> | sound:<name> | a file path; a file needs no project (a video's rendered
-    chapter, a whole assembly of hours, read in blocks). planned=[[start_s, end_s], ...]: silences the plan calls
-    for, listed as planned and not failed. Ends with PASS, or FAIL and what to do. Run it on every rendered chapter
-    and on a whole assembly before anyone reviews it; onair_check runs it with the source levels and a rules check.
-    analyze_bars and analyze_envelope read levels on the bar grid (32 and 8 bars at most)."""
+    """Find silent stretches in audio of any length: every stretch of min_s seconds or more whose rms per 100 ms
+    stays under floor_db, with start and end times (and bars for a project source). Reads only; a file is read in
+    blocks, so a whole assembly of hours works. Ends with PASS, or FAIL and what to do. Run it on every rendered
+    chapter and on a whole assembly before anyone reviews it; onair_check runs it with the source levels and a rules
+    check. analyze_bars and analyze_envelope read levels on the bar grid (32 and 8 bars at most).
+
+    Args:
+        project: song name or project folder; not needed when source is a file path.
+        source: render | ref | ref:<stem> | track:<name> | sound:<name> | a file path (audio or video).
+        min_s: the shortest stretch that counts, in seconds.
+        floor_db: the rms level (dBFS, per 100 ms) under which audio counts as silent.
+        planned: [[start_s, end_s], ...] silences the plan calls for (0.5 s slack): listed as planned, not failed.
+    """
     P = _open(project, [source])
     path = _path(P, source)
     return silences(path, min_s, floor_db, planned, grid=_grid(P, source), label=source)[1]
@@ -406,17 +412,28 @@ def onair_check(project: str = None, mix: str = 'render', sources=None, rules=No
                 min_s: float = 3.0, silence_db: float = -50.0, planned: list = None,
                 rules_timeout_s: float = 300.0) -> str:
     """Measure a render before it goes on air or to review, in one verdict: PASS, or FAIL with each reason and
-    what to do next. Three readings:
-    (1) silence: no stretch of min_s s (3) or more under silence_db (-50 dBFS) in the mix, except the planned
-    [[start_s, end_s], ...] windows (analyze_silence);
-    (2) sources: each named source (track:<name> after render(stems=True), or a file lined up with the mix, as a
-    list or a {label: source} dict): its own rms and peak, how much of the mix it plays in, its level against the
-    mix where it plays, and its share of the mix's energy. It fails when silent, or more than floor_db (-20 dB)
-    under the mix where it plays;
-    (3) rules: the caller's own check, a Python file, or a list of it and its arguments (run with this Python, never a shell or another program), run in the working
+    what to do next. Reads only (the rules file runs, if given). Three readings:
+    (1) silence: no unplanned stretch of min_s or more under silence_db in the mix (analyze_silence alone reads only
+    this);
+    (2) sources: each named source's own rms and peak, how much of the mix it plays in, its level against the mix
+    where it plays, and its share of the mix's energy. It fails when silent, more than floor_db under the mix where
+    it plays, or (track:) from another render than the mix;
+    (3) rules: the caller's own check, run with this Python (never a shell or another program) in the working
     directory with ISMAIL_CHECK_MIX set to the mix's path; a nonzero exit fails, and its last lines are shown.
-    mix: render | a file path (no project needed for files). A set's or a video's code calls onair_gate, which
-    raises on a fail unless force=True."""
+    A set's or a video's code calls onair_gate, which raises on a fail unless force=True.
+
+    Args:
+        project: song name or project folder; not needed when mix and sources are file paths.
+        mix: the audio to check: render (the project's latest), or a file path (audio or video).
+        sources: a list or a {label: source} dict of track:<name> (after render(stems=True)) or files lined up with
+            the mix from its first sample; default none measured.
+        rules: a Python file that exists, or [that file, its arguments ...]; default no rules check.
+        floor_db: how far under the mix (dB, where it plays) a source may sit before it fails.
+        min_s: the shortest silence that fails, in seconds.
+        silence_db: the rms level (dBFS, per 100 ms) under which the mix counts as silent.
+        planned: [[start_s, end_s], ...] silences the plan calls for (0.5 s slack): listed, not failed.
+        rules_timeout_s: seconds the rules file may run before it is stopped and fails.
+    """
     return check(project, mix, sources, rules, floor_db, min_s, silence_db, planned, rules_timeout_s)[2]
 
 

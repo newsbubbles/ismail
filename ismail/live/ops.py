@@ -129,17 +129,31 @@ def _other_engines(project):
 def live_start(project: str, bpm: float, beats_per_bar: int = 4, device: str = 'default', workers: int = None,
                follow_device: bool = True, trim_db: float = None, cap_db: float = None,
                priority: str = 'above_normal') -> str:
-    """Start the live engine for `project` (any folder; a project.json there lends its sound bank, song voices and
-    'track:<name>' instruments). It plays from bar 1 immediately, silent until you queue clips, and keeps playing
-    between your calls: clips loop until replaced. bpm is the starting tempo: live_tempo changes it while it plays.
-    device: 'default' (speakers), a device name/index, or 'none' (no audio out; for testing and listen-only
-    analysis). workers: render processes (default: cores - 4, from 2 to 4; more for many mimic voices). Output always
-    passes the safety chain: trim, loudness cap, limiter, ceiling -1 dBFS. trim_db (-30 to +12) and cap_db (sustained
-    RMS dBFS, -40 to -8) set this set's level; left out, they come from the live.trim_db / live.cap_db settings
-    (config_set), else -6 and -16 (quiet, about -22 LUFS). A set for listeners: trim_db=4, cap_db=-12 (about -16
-    LUFS). priority: the engine process's own priority, 'above_normal' (default), 'high' or 'normal'; its render
-    workers stay normal ('high' can starve them). The reply names any other live engine still running on this
-    machine (two on one device can freeze both). Next: live_track, then live_queue."""
+    """Start the live engine for one set (one background process per folder) and return its status. It plays from bar 1
+    immediately, silent until you queue clips, and keeps playing between your calls: clips loop until replaced. Reach
+    for it to perform, jam or DJ in real time. render makes a song's audio offline, and deck_cost measures a song
+    without starting anything. An engine already running for the folder is left as it is (the reply says so and shows
+    its status).
+    Output always passes the safety chain: trim, loudness cap, limiter, ceiling -1 dBFS. A set for listeners: trim_db=4,
+    cap_db=-12 (about -16 LUFS). The reply names any other live engine still running on this machine (two on one device
+    can freeze both). Next: live_track, then live_queue.
+
+    Args:
+        project: the set's folder: a song name or any folder; a project.json there lends its sound bank, song voices and
+            'track:<name>' instruments.
+        bpm: the starting tempo in BPM; live_tempo changes it while it plays.
+        beats_per_bar: beats in a bar for the whole set (default 4).
+        device: 'default' (speakers), a device name or index, or 'none' (no audio out; for testing and listen-only
+            analysis).
+        workers: render processes; default cores - 4, from 2 to 4 (more for many mimic voices).
+        follow_device: True (default) follows the system's default output when it changes, with device 'default'; False
+            stays on it.
+        trim_db: this set's trim, -30 to +12 dB; default the live.trim_db setting (config_set), else -6.
+        cap_db: the sustained RMS cap, -40 to -8 dBFS; default the live.cap_db setting, else -16 (with trim -6: quiet,
+            about -22 LUFS).
+        priority: the engine process's priority: 'above_normal' (default), 'high' or 'normal'; its render workers stay
+            normal ('high' can starve them).
+    """
     from .engine import PRIORITIES
     from .safety import CAP_RANGE, TRIM_RANGE
     if priority not in PRIORITIES:
@@ -204,8 +218,14 @@ def live_start(project: str, bpm: float, beats_per_bar: int = 4, device: str = '
 
 @op()
 def live_stop(project: str, fade_sec: float = 1.0) -> str:
-    """Fade out and stop the live engine (closes any recording). Waits until the process has gone; an engine
-    that does not stop (a dead audio device, a hung process) is killed with its render workers."""
+    """Stop one set's live engine: fade out, close any recording, and wait until the process has gone; an engine that
+    does not stop (a dead audio device, a hung process) is killed with its render workers. Reach for it at the end of a
+    set or to start again with other settings. live_track(remove=True) and live_deck(remove=True) take out one part and
+    keep the set playing.
+
+    Args:
+        fade_sec: the fade-out in seconds (default 1).
+    """
     rec = _engine_record(project)
     if rec is None:
         raise OpError(f"no live engine for {project} (nothing to stop)")
@@ -232,18 +252,24 @@ def live_stop(project: str, fade_sec: float = 1.0) -> str:
 
 @op()
 def live_status(project: str, deck: str = None) -> str:
-    """Where the live set is: bar heard, each deck (on air or cued, fader, eq, filter, level, song), each track
-    not on a deck (instrument, fader, level now and the loudest over the last 10 s, playing/next clip, render
-    cost, errors), the safety chain's gain reduction since the last status, runway (the last scheduled change and
-    what loops after it) and render health (backlog, late events, underruns). A STALLED line means the audio
-    device stopped asking for audio. `mixer:` is the time a block takes to mix against its length (it climbs when
-    other programs load the machine); `headroom:` is the real risk: the mixed audio still waiting when the device
-    pulled, at its thinnest since the previous status, out of the 500 ms kept ahead (0 = a dropout, THIN under
-    125 ms). Judge a pause by headroom, not by the mixer %. deck='B' lists that deck's tracks and buses instead.
-    Problems that arrive between calls (a dropped note, a stall) are added to the next reply of any live op. Under
-    the render line: the newest rejected renders (bar, track, clip, what and why, and the call that fixes it) and
-    the last burst of underruns with what was sent just before it; live_rejects lists them all. The last line is
-    the machine's free commit and disk (takes are written to disk; a full disk stops the recording)."""
+    """Show where a running set is, changing nothing in it: bar heard, each deck (on air or cued, fader, eq, filter,
+    level, song), each track not on a deck (instrument, fader, level now and the loudest over the last 10 s,
+    playing/next clip, render cost, errors), the maps of live_map, the safety chain's gain reduction since the last
+    status, runway (the last scheduled change and what loops after it) and render health (backlog, late events,
+    underruns). Reach for it to check the set's state and health. live_view shows the queue bar by bar, live_listen
+    analyses the audio, live_rejects lists every rejected render.
+    A STALLED line means the audio device stopped asking for audio. `mixer:` is the time a block takes to mix against
+    its length (it climbs when other programs load the machine); `headroom:` is the real risk: the mixed audio still
+    waiting when the device pulled, at its thinnest since the previous status, out of the 500 ms kept ahead (0 = a
+    dropout, THIN under 125 ms). Judge a pause by headroom, not by the mixer %. Problems that arrive between calls (a
+    dropped note, a stall) are added to the next reply of any live op. Under the render line: the newest rejected
+    renders (bar, track, clip, what and why, and the call that fixes it) and the last burst of underruns with what was
+    sent just before it. The last line is the machine's free commit and disk (takes are written to disk; a full disk
+    stops the recording).
+
+    Args:
+        deck: a deck's name ('B') to list that deck's tracks and buses instead; default the whole set.
+    """
     out = _call(project, 'status', deck=deck)
     try:
         from .. import machine
@@ -303,21 +329,32 @@ def _performer_gaps(inst, project, where):
 def live_track(project: str, track: str, instrument=None, volume_db: float = None, pan: float = None,
                fx=None, sends: dict = None, remove: bool = False, at: str = 'next_bar', deck: str = None,
                output: str = None) -> str:
-    """Create or change a live track. instrument: a dict (instrument_help), 'preset:<name>' (presets_list),
-    {'type': 'code', 'voice': '<name>'} (voices_list) or 'track:<name>' (copy from the folder's project.json).
-    fx: the track's whole effect chain, a list of effect dicts (fx_help), 'stack:<name>' for a saved effect stack
-    (fx_stack_list; the reply says what it costs on this machine), or 'track:<name>' to copy a project track's
-    chain; [] removes all. Sidechain/duck/vocoder sources must be live tracks. sends: {bus: dB} replaces
-    the track's sends (post-fader; live_bus creates buses). output: a bus the new track plays into instead of
-    straight into the master (or its deck); the bus still reaches the master. A stream of that bus
-    (live_stream(name='bus:<b>')) then carries only the tracks routed to it, which a send cannot do (the dry track
-    stays on the master). It is set when the track is created; to move a track, remove it and create it again.
-    A new instrument or chain on a playing track takes over at `at` (live_queue values, or 'now'); a replaced
-    chain's tail rings out. New instruments warm up off the air first (live_status shows WARMING; a kit plays every
-    pad on every worker). A new instrument on a playing track adds a 'burst:' line: what it renders again at once,
-    against the workers' time, and what to do when that is heavy. volume_db <= +6.
-    remove=True silences and deletes the track now. To move one effect param (a sweep, a fade), use live_fx instead of resending the chain. deck='B' puts a new
-    track on deck B (created if needed): it then plays through that deck's strip and cue."""
+    """Create, change or remove one track of a running set: its instrument, fader, pan, effect chain, sends and output.
+    Reach for it to add or reshape a live part. live_queue gives it notes, live_fx moves one effect param (a sweep, a
+    fade) without resending the chain, and track_add / track_set change a song's track offline. Sidechain/duck/vocoder
+    sources must be live tracks.
+    A new instrument or chain on a playing track takes over at `at`; a replaced chain's tail rings out. New instruments
+    warm up off the air first (live_status shows WARMING; a kit plays every pad on every worker). A new instrument on a
+    playing track adds a 'burst:' line: what it renders again at once, against the workers' time, and what to do when
+    that is heavy. A chain's reply says what it costs on this machine. A stream of the bus a track plays into (output=,
+    live_stream(name='bus:<b>')) carries only the tracks routed to it, which a send cannot do (the dry track stays on
+    the master).
+
+    Args:
+        track: the live track's name; a new name creates it.
+        instrument: a dict (instrument_help), 'preset:<name>' (presets_list), {'type': 'code', 'voice': '<name>'}
+            (voices_list) or 'track:<name>' (copied from the folder's project.json); None keeps it.
+        volume_db: the fader in dB, at most +6; None keeps it (a new track starts at 0).
+        pan: -1 (left) to 1 (right); None keeps it (a new track starts centred).
+        fx: the whole chain: a list of effect dicts (fx_help), 'stack:<name>' (fx_stack_list), or 'track:<name>' /
+            'bus:<name>' copied from project.json; [] removes all; None keeps it.
+        sends: {bus: dB} (each at most +6), post-fader; replaces the track's sends (live_bus creates buses).
+        remove: True silences and deletes the track now.
+        at: when a new instrument or chain takes over: a live_queue `at` value or 'now' (default next_bar).
+        deck: a deck ('B') for a new track, created if needed: the track then plays through that deck's strip and cue.
+        output: a bus a new track plays into instead of straight into the master (or its deck); the bus still reaches
+            the master. Set at creation: to move a track, remove it and create it again.
+    """
     stack = None
     if isinstance(fx, str) and fx.startswith('stack:'):            # a saved effect stack (ledger:M177)
         from .. import api_fxstack as X
@@ -356,12 +393,26 @@ def live_track(project: str, track: str, instrument=None, volume_db: float = Non
 def live_deck(project: str, deck: str, volume_db: float = None, low_db: float = None, mid_db: float = None,
               high_db: float = None, filter: float = None, transpose: int = None, cue: bool = None,
               ramp_beats: float = 0, at: str = 'now', remove: bool = False) -> str:
-    """A deck's channel strip (a deck = a group of tracks, e.g. a loaded song). volume_db: fader (-60 or less =
-    off). low_db / mid_db / high_db: 3-band isolator, bands split at 250 Hz and 2.5 kHz; -40 or less kills the
-    band. filter: one knob, -1 (low-pass closed) .. 0 (off) .. +1 (high-pass closed). These glide over ramp_beats
-    from `at` ('now' or a live_queue value), like live_fx. transpose: semitones for the deck's pitched tracks
-    (drums stay), from `at`. cue=True takes the deck off the air (live_listen(deck=...) still hears it: prepare
-    the next part there); cue=False puts it on air. remove=True deletes the deck and its tracks."""
+    """Set one deck's channel strip in a running set (a deck = a group of tracks, e.g. a song live_load put there):
+    fader, 3-band isolator, one-knob filter, transpose and cue, or remove the deck. Reach for it to shape, cue or bring
+    in one deck by hand. live_transition queues a whole mix from one deck to another, live_fx moves an effect param of
+    one track or bus. The fader, eq and filter glide over ramp_beats from `at`, like live_fx; transpose lands at `at`. A
+    setting left out keeps its value.
+
+    Args:
+        deck: the deck's name ('A', 'B'); a new name creates an empty deck.
+        volume_db: the deck fader in dB, at most +6; -60 or less = off.
+        low_db: the isolator's band below 250 Hz in dB, at most +6 (-40 or less kills it).
+        mid_db: the band from 250 Hz to 2.5 kHz in dB, as low_db.
+        high_db: the band above 2.5 kHz in dB, as low_db.
+        filter: one knob, -1 (low-pass closed) .. 0 (off) .. +1 (high-pass closed).
+        transpose: semitones for the deck's pitched tracks (drums stay).
+        cue: True takes the deck off the air (live_listen(deck=...) still hears it: prepare the next part there); False
+            puts it on air.
+        ramp_beats: beats the fader, eq and filter glide over (default 0: at once).
+        at: when the change starts: 'now' (default) or a live_queue `at` value.
+        remove: True deletes the deck with its tracks and buses.
+    """
     return _call(project, 'deck', deck=deck, volume_db=volume_db, low_db=low_db, mid_db=mid_db, high_db=high_db,
                  filter=filter, transpose=transpose, cue=cue, ramp_beats=ramp_beats, at=at, remove=remove)
 
@@ -369,19 +420,29 @@ def live_deck(project: str, deck: str, volume_db: float = None, low_db: float = 
 @op()
 def live_load(project: str, deck: str, song: str, bars: list = None, at: str = 'next_bar', loop: bool = True,
               cue: bool = None) -> str:
-    """Load an ismail song (its project folder: tracks, instruments, effects, buses, notes) onto a deck; every
-    track starts on the same bar. bars=[a, b] takes a section. It plays at the house tempo (re-rendered, not
-    time-stretched) and loops unless loop=False. Cued (off air) by default while another deck is on air: listen
-    with live_listen(deck=...), then bring it in with live_transition. The song's mix comes over as rendered:
-    its automation (effect params and volume as ramps, instrument params rendered with the notes, the master fade;
-    repeated every pass on a looping deck) and its group buses (a reverb on a drum bus keeps the dry drums). Audio
-    tracks (placed clips, track_freeze) play from the song's files bar by bar at the song's own speed; audio placed
-    on a track that also has notes does not (the reply lists what was left out). The song's master chain (its
-    limiter) runs on the deck.
-    Loading replaces what a cued deck held. A cued deck plays from `at` (off air), so a song loaded early with
-    at='next_bar' is already bars into itself when the transition brings it in: load it with at='bar:<the
-    transition's bar>' to start it from its top on air. deck_cost(song) says beforehand how long its first bar
-    takes to render here, and which track makes the wait."""
+    """Load an ismail song (its project folder: tracks, instruments, effects, buses, notes) onto a deck of a running
+    set; every track starts on the same bar. Reach for it to DJ or play whole songs live. live_queue plays clips you
+    write, and deck_cost says beforehand how long the song's first bar takes to render here, and which track makes the
+    wait. It plays at the house tempo (re-rendered, not time-stretched). Cued (off air) by default while another deck is
+    on air: listen with live_listen(deck=...), then bring it in with live_transition.
+    The song's mix comes over as rendered: its automation (effect params and volume as ramps, instrument params rendered
+    with the notes, the master fade; repeated every pass on a looping deck) and its group buses (a reverb on a drum bus
+    keeps the dry drums). Audio tracks (placed clips, track_freeze) play from the song's files bar by bar at the song's
+    own speed; audio placed on a track that also has notes does not (the reply lists what was left out). The song's
+    master chain (its limiter) runs on the deck.
+    Loading replaces what a cued deck held; a deck on air and playing is refused. A cued deck plays from `at` (off air),
+    so a song loaded early with at='next_bar' is already bars into itself when the transition brings it in: load it with
+    at='bar:<the transition's bar>' to start it from its top on air.
+
+    Args:
+        deck: the deck to load onto ('A', 'B'), created if needed.
+        song: the song's project folder: a path, a folder inside the set's folder, or a bare song name (the songs
+            folder).
+        bars: [a, b], the song bars to take (inclusive); default the whole song.
+        at: when its first bar plays, a live_queue `at` value (default next_bar).
+        loop: True (default) loops it; False plays it once.
+        cue: True loads it off air, False on air; default cued while another deck is on air, else on air.
+    """
     if not os.path.isabs(song):
         cand = os.path.join(os.path.abspath(project), song)
         song = cand if os.path.exists(cand) else settings.project_dir(song, new='')   # bare: songs folder (M375)
@@ -405,17 +466,23 @@ def live_load(project: str, deck: str, song: str, bars: list = None, at: str = '
 @op()
 @heavy()
 def deck_cost(project: str, bars: list = None, bpm: float = None, workers: int = None, wait: str = '10m') -> str:
-    """What a song costs as a deck, before it plays: its first bar rendered offline the way the live engine renders
-    it, timed (no live_start, nothing played, no engine touched). Reach for it when planning a set or a reset: which
-    deck leaves a silent gap after live_load, how long, and which track makes it. project: the song's project
-    folder, as live_load takes it. bars=[a, b]: the deck window live_load will get (its first bar is measured);
-    bpm: the house tempo (default the song's). The report: each track's render seconds for that bar and its real-time
-    factor (render seconds / the bar's seconds; above 1 that track alone renders slower than it plays), its slowest
-    event, its first note (first-use cost), its effects' ms per mixer block; the total, the wait for the first bar
-    with `workers` render workers (live_start's default), and the mixer's load for this deck alone. Then: load a
-    heavy deck that many bars ahead and keep it cued, pick a lighter section, or track_freeze its heavy parts. The
-    numbers are this machine as it is now: a busy machine reads slower. wait: stand in line this long when the
-    machine is busy."""
+    """Measure what a song costs as a deck before it plays: its first bar rendered offline the way the live engine
+    renders it, timed (no live_start, nothing played, no engine touched). Reach for it when planning a set or a reset:
+    which deck leaves a silent gap after live_load, how long, and which track makes it. live_parity checks instead
+    whether a deck sounds like the studio render.
+    The report: each track's render seconds for that bar and its real-time factor (render seconds / the bar's seconds;
+    above 1 that track alone renders slower than it plays), its slowest event, its first note (first-use cost), its
+    effects' ms per mixer block; the total, the wait for the first bar with `workers` render workers, and the mixer's
+    load for this deck alone. Then: load a heavy deck that many bars ahead and keep it cued, pick a lighter section, or
+    track_freeze its heavy parts. The numbers are this machine as it is now: a busy machine reads slower.
+
+    Args:
+        project: the song to measure, as live_load takes it: a song name or its project folder.
+        bars: [a, b], the deck window live_load will get (inclusive); its first bar is measured. Default bar 1.
+        bpm: the house tempo the set plays at; default the song's own.
+        workers: render workers for the first-bar wait; default live_start's (cores - 4, from 2 to 4).
+        wait: when the machine is busy, stand in line this long ('10m', the default) before giving up.
+    """
     from . import cost
     song = os.path.abspath(project)
     if bars is not None and (not isinstance(bars, (list, tuple)) or len(bars) != 2):
@@ -451,24 +518,43 @@ def _song_performer_gaps(song):
 @op()
 def live_transition(project: str, to: str, from_deck: str = None, at: str = 'next_8', bars: int = 16,
                     style: str = 'blend', stop_from: bool = True) -> str:
-    """Queue a mix from one deck to another as ramps on their strips, starting at `at` (a phrase boundary).
-    style: blend (new deck fades up without bass, bass swap half-way, old fades out) | bass_swap (both full, one
-    bass at a time, old leaves in the last quarter) | filter (old thins out through a rising high-pass while the
-    new opens from a low-pass) | cut (switch on the boundary; bars is ignored, and the old deck stops and goes off air on that same
-    boundary). The `to` deck must be playing by then (live_load
-    or live_queue it first, cued); it goes on air at the start. from_deck defaults to the one deck on air. With
-    stop_from, the old deck's tracks stop when the transition ends and it goes off air (cued), ready for the next
-    live_load. The reply is the timeline of every move."""
+    """Queue a mix from one deck to another in a running set as ramps on their strips, starting at `at` (a phrase
+    boundary). Reach for it to hand over from one song to the next. live_deck moves one deck's strip by hand. The `to`
+    deck must be playing by then (live_load or live_queue it first, cued); it goes on air at the start. The reply is the
+    timeline of every move.
+    Styles: blend (new deck fades up without bass, bass swap half-way, old fades out) | bass_swap (both full, one bass
+    at a time, old leaves in the last quarter) | filter (old thins out through a rising high-pass while the new opens
+    from a low-pass) | cut (switch on the boundary; bars is ignored, and the old deck stops and goes off air on that
+    same boundary).
+
+    Args:
+        to: the incoming deck ('B').
+        from_deck: the deck to leave; default the one deck on air (refused when several are).
+        at: where the mix starts, a live_queue `at` value (default next_8).
+        bars: the mix's length in bars (default 16).
+        style: 'blend' (default), 'bass_swap', 'filter' or 'cut' (above).
+        stop_from: True (default): the old deck's tracks stop when the mix ends and it goes off air (cued), ready for
+            the next live_load; False keeps them playing.
+    """
     return _call(project, 'transition', to=to, from_deck=from_deck, at=at, bars=bars, style=style,
                  stop_from=stop_from)
 
 
 @op()
 def live_bus(project: str, bus: str, fx=None, volume_db: float = None, remove: bool = False, at: str = 'now') -> str:
-    """Create or change a send bus (a shared effect such as one hall for many tracks; tracks feed it with
-    live_track(sends={bus: dB})). fx: its chain (list, or 'bus:<name>' / 'track:<name>' to copy from project.json);
-    reverbs and delays on a bus output only the wet signal unless given 'dry'. A replaced chain's tail rings out.
-    remove=True deletes it and the sends into it."""
+    """Create, change or remove a send bus in a running set: a shared effect such as one hall for many tracks, which
+    tracks feed with live_track(sends={bus: dB}). Reach for it for a shared reverb or delay. live_track(fx=...) sets one
+    track's own chain, live_fx moves one param of a bus's chain (target='bus:<name>'). Reverbs and delays on a bus
+    output only the wet signal unless given 'dry'. A replaced chain's tail rings out.
+
+    Args:
+        bus: the bus's name; a new name creates it.
+        fx: its whole chain: a list of effect dicts (fx_help), or 'bus:<name>' / 'track:<name>' copied from
+            project.json; None keeps it.
+        volume_db: the bus fader in dB, at most +6 (a new bus starts at 0).
+        remove: True deletes the bus and the sends into it (tracks that played into it go to the master).
+        at: when a new chain takes over: 'now' (default) or a live_queue `at` value.
+    """
     if isinstance(fx, str):
         if not fx.startswith(('track:', 'bus:')):
             raise OpError("fx: a list of effect dicts, or 'track:<name>' / 'bus:<name>' to copy from project.json")
@@ -490,21 +576,29 @@ def _older_engine(call):
 @op()
 def live_fx(project: str, target: str = None, index=None, params: dict = None, ramp_beats: float = 0,
             at: str = 'now', clear: bool = False, moves: list = None, section: str = None) -> str:
-    """Change params of one effect in a live chain. target: a track, or 'bus:<name>'; index: 0-based position in
-    its chain (live_status lists chains), or the effect's type ('filter'; 'filter:2' = the second filter), which
-    survives edits to the chain. Automatable params (fx_help lists them: cutoff, mix, gain_db, depth ...)
-    glide from their current value to the new one over ramp_beats, starting at `at` ('now' or a live_queue
-    value): one call = a filter sweep over 8 bars, a fade, a build. Frequencies glide in log space. Other params
-    rebuild that chain at `at` (the old tail rings out).
-    A chain scheduled with live_track(fx=..., at=...) can be swept before it plays: an `at` at or after its swap
-    targets the new chain, and a swap drops the sweeps written for the old one.
-    clear=True cancels the scheduled moves on the target from `at` on (one effect with index, or every effect and
-    the volume without it): each param holds where it is. Use it before a section reuses a track whose old
-    choreography is still scheduled.
-    moves: a list of these calls as dicts, [{target, index, params, ramp_beats, at}, ...], scheduled in one call
-    (a whole cycle of throws, sweeps and gaps; ismail.live.djkit builds them).
-    section: a set section's name on the glides (or 'section' in each move): live_queue(cancel_section=) then
-    takes them back with that section's clips."""
+    """Change params of one effect in a running set's chain, at once or as a glide, or cancel scheduled moves. Reach for
+    it for a sweep, a fade or a build on a live track or bus. live_track(fx=...) replaces a whole chain, fx_set changes
+    a song's effect offline. Automatable params (fx_help lists them: cutoff, mix, gain_db, depth ...) glide from their
+    current value to the new one over ramp_beats, starting at `at`: one call = a filter sweep over 8 bars, a fade, a
+    build. Frequencies glide in log space. Other params rebuild that chain at `at` (the old tail rings out).
+    A chain scheduled with live_track(fx=..., at=...) can be swept before it plays: an `at` at or after its swap targets
+    the new chain, and a swap drops the sweeps written for the old one. Clear a track before a section reuses it while
+    its old choreography is still scheduled.
+
+    Args:
+        target: a live track, or 'bus:<name>'; needed unless moves is given.
+        index: the effect: its 0-based position in the chain (live_status lists chains), or its type ('filter';
+            'filter:2' = the second filter), which survives edits to the chain.
+        params: {param: new value}, e.g. {'cutoff': 800}; needed unless clear=True.
+        ramp_beats: beats an automatable param glides over (default 0: at once).
+        at: when the change starts: 'now' (default) or a live_queue `at` value.
+        clear: True cancels the target's scheduled moves from `at` on (one effect with index, else every effect and the
+            volume): each param holds where it is.
+        moves: many of these calls as dicts, [{target, index, params, ramp_beats, at, clear}, ...], applied in order (a
+            bad one stops the rest); ismail.live.djkit builds them.
+        section: a set section's name on the glides (or 'section' in each move): live_queue(cancel_section=) then takes
+            them back with that section's clips.
+    """
     if moves is not None:
         if section:
             moves = [dict(m, section=section) if isinstance(m, dict) and 'section' not in m else m for m in moves]
@@ -521,40 +615,57 @@ def live_fx(project: str, target: str = None, index=None, params: dict = None, r
 
 @op()
 def live_tempo(project: str, bpm: float, at: str = 'next_bar', ramp_beats: float = 0) -> str:
-    """Change the running set's tempo, with no restart and no gap. at: when, in live_queue's words (next_bar,
-    next_4, bar:N, now ...). Clips are written in beats, so every part keeps its notes on the beat: from the change
-    bar on they render again at the new tempo, while the notes before it keep playing up to it. When those renders
-    cannot be ready in time, the change moves to a later bar and the reply names it. Beat-synced effects (delays in
-    beats, gates, ducks every_beats, LFOs in beats) follow at the same bar; played keys (live_midi) keep their
-    sounds. A change replaces any change queued at or after its bar. ramp_beats: not built; for a gradual change
-    queue a few step changes at successive bars. The reply says what changes at which bar and what renders again;
-    live_status lists the tempo changes still to come."""
+    """Change a running set's tempo, with no restart and no gap. Reach for it to speed up or slow down the set.
+    project_set(bpm=) changes a song's tempo offline. Refused while live_midi_clock_in, or live_link only following,
+    sets the tempo.
+    Clips are written in beats, so every part keeps its notes on the beat: from the change bar on they render again at
+    the new tempo, while the notes before it keep playing up to it. When those renders cannot be ready in time, the
+    change moves to a later bar and the reply names it. Beat-synced effects (delays in beats, gates, ducks every_beats,
+    LFOs in beats) follow at the same bar; played keys (live_midi) keep their sounds. A change replaces any change
+    queued at or after its bar. The reply says what changes at which bar and what renders again; live_status lists the
+    tempo changes still to come.
+
+    Args:
+        bpm: the new tempo, 20 to 400 BPM.
+        at: when, a live_queue `at` value (next_bar, the default, next_4, bar:N, now ...).
+        ramp_beats: not built, so anything but 0 is refused; for a gradual change queue a few step changes at successive
+            bars.
+    """
     return _call(project, 'tempo', bpm=bpm, at=at, ramp_beats=ramp_beats)
 
 
 @op()
 def live_queue(project: str, clips: list = None, section: str = None, cancel_section: str = None,
                cancel_at: str = None) -> str:
-    """Queue clips (a batch; all or nothing). Each clip: {track, notes and/or lanes, bars, loop, at}.
+    """Queue clips on a running set's tracks (a batch; all or nothing), stop tracks, or cut a section over. Reach for it
+    to give live tracks notes, parts and whole arcs. notes_write and pattern_write write a song's notes offline,
+    live_cancel removes a clip not started yet, live_view shows the queue. Each clip: {track, notes and/or lanes, bars,
+    loop, at}.
       notes: '<beat> <pitch> <dur_beats> [vel]; ...' with beats from the clip start (same as notes_write).
       lanes: {pitch: 'x...x...'} step strings (same as pattern_write), step = beats per char (0.25).
       bars (or beats, for odd lengths): clip length; default = whole bars covering the notes. It repeats every length.
       loop: repeats before it ends (default 'forever': it plays until something replaces it).
-      expr: {lane: [[beat, value], ...]} expression for a performer voice (bend in semitones, vib in cents ...),
-          beats from the clip start; the voice's INFO lists its lanes.
-      at: next_bar (default) | next_beat | next_2 | next_4 | next_8 | next_16 (phrase boundaries counted from bar 1)
-          | asap | bar:<n> | after:<clip id> (when that clip ends; chain clips to pre-program an arc)
-          | after:#<k> (when item k of this same batch ends: a whole arc in one call, no ids needed).
-    A clip on a track replaces whatever that track would play from its start (a playing clip is cut there; its
-    last notes ring out). {track, stop: true, at} silences a track. The reply gives each clip's id and the exact
-    bar it lands on (moved later when its first notes cannot render in time) and the runway: how long until the
-    queue stops changing. Before a long job (sound design, fitting), queue enough that the runway covers it.
-    section: a name for the set section (chapter) these clips and stops belong to; a clip's own 'section' key wins.
-    cancel_section: cut over mid-chapter. Takes back what that section still has to do from cancel_at (a live_queue
-    `at` value; default where this batch's first clip lands, or the next bar when clips is empty): its clips that
-    start then or later are removed, the ones still playing are cut there (last notes ring out), its stops after
-    it and its effect moves sent with section= are dropped (a glide in progress holds where it is). The batch's own
-    clips are kept even when they reuse the name. Clips queued without a section are never touched."""
+      expr: {lane: [[beat, value], ...]} expression for a performer voice (bend in semitones, vib in cents ...), beats
+          from the clip start; the voice's INFO lists its lanes.
+      at: next_bar (default) | next_beat | next_2 | next_4 | next_8 | next_16 (phrase boundaries counted from bar 1) |
+          asap | bar:<n> | after:<clip id> (when that clip ends; chain clips to pre-program an arc) | after:#<k> (when
+          item k of this same batch ends: a whole arc in one call, no ids needed).
+    A clip on a track replaces whatever that track would play from its start (a playing clip is cut there; its last
+    notes ring out). {track, stop: true, at} silences a track. The reply gives each clip's id and the exact bar it lands
+    on (moved later when its first notes cannot render in time) and the runway: how long until the queue stops changing.
+    Before a long job (sound design, fitting), queue enough that the runway covers it.
+    A cut-over (cancel_section) takes back what that section still has to do from cancel_at: its clips that start then
+    or later are removed, the ones still playing are cut there (last notes ring out), its stops after it and its effect
+    moves sent with section= are dropped (a glide in progress holds where it is). The batch's own clips are kept even
+    when they reuse the name. Clips queued without a section are never touched.
+
+    Args:
+        clips: a list of clips and stops (above); may be left out only with cancel_section.
+        section: a name for the set section (chapter) these clips and stops belong to; a clip's own 'section' key wins.
+        cancel_section: a section to take back from cancel_at on, to cut over mid-chapter (above).
+        cancel_at: where the cut-over starts, a clip `at` value; default where this batch's first clip lands, or the
+            next bar with no clips.
+    """
     args = {'clips': clips if clips is not None else []}
     # the new arguments go only when given: an engine started before them still takes a plain queue
     args.update({k: v for k, v in (('section', section), ('cancel_section', cancel_section),
@@ -564,37 +675,61 @@ def live_queue(project: str, clips: list = None, section: str = None, cancel_sec
 
 @op()
 def live_rejects(project: str, since: int = None) -> str:
-    """Every rejected render the engine kept (its last 50): the bar, deck, track, clip, the note or kit pad, the
-    reason, and the next step (a missing sound: sound_import it, then live_track(track, instrument=<the same>)
-    renders the silent notes again). Then the underrun bursts (its last 20): how many, at which bar, and the ops
-    sent and clips started just before (a swap of a big kit, a drop landing on many tracks). since=<bar> keeps
-    those from that bar on. live_status shows the newest few; this is the whole list."""
+    """List every rejected render a running set kept (its last 50) and its underrun bursts (its last 20), changing
+    nothing. For each render: the bar, deck, track, clip, the note or kit pad, the reason, and the next step (a missing
+    sound: sound_import it, then live_track(track, instrument=<the same>) renders the silent notes again). For each
+    burst: how many, at which bar, and the ops sent and clips started just before (a swap of a big kit, a drop landing
+    on many tracks). Reach for it when notes go silent or the sound breaks up. live_status shows only the newest few.
+
+    Args:
+        since: a set bar: keep only the renders and bursts from that bar on; default all kept.
+    """
     return _call(project, 'rejects', since=since)
 
 
 @op()
 def live_cancel(project: str, clips: list) -> str:
-    """Remove clips that have not started yet (ids from live_queue / live_view). A playing clip cannot be
-    cancelled: queue {track, stop: true} or a replacement instead."""
+    """Remove queued clips of a running set that have not started yet. Reach for it to take back a clip you queued. A
+    playing clip cannot be cancelled (queue {track, stop: true} or a replacement instead), and
+    live_queue(cancel_section=) takes back a whole section.
+
+    Args:
+        clips: the clip ids to remove (['c3', 'c4']), from live_queue's reply or live_view.
+    """
     return _call(project, 'cancel', clips=clips)
 
 
 @op()
 def live_view(project: str, bars: int = 8, clip: str = None) -> str:
-    """The queue ahead: which clip each track plays at each bar for the next `bars` bars (max 64), plus the
-    runway. clip='c3' shows that clip's notes and timing instead."""
+    """Show a running set's queue ahead, changing nothing: which clip each track plays at each bar, plus the runway (how
+    long until the queue stops changing). Reach for it to check what is scheduled. live_status shows levels and health,
+    live_listen what was heard.
+
+    Args:
+        bars: how many bars ahead to show, 1 to 64 (default 8).
+        clip: a clip id ('c3') to show that clip's notes and timing instead.
+    """
     return _call(project, 'view', bars=bars, clip=clip)
 
 
 @op()
 def live_listen(project: str, bars=4, view: str = 'bars', band: str = None, recording: str = None,
                 deck: str = None) -> str:
-    """Hear the live output: analyse the last `bars` complete bars (max 32; bar numbers are the live set's).
-    view: bars (level, bands, centroid, onsets, chord per bar) | envelope (level per 16th, max 8 bars; band=
-    sub|bass|lowmid|mid|himid|air) | pitches | drums | chords. This is the audio after the safety chain.
-    recording='rec_<time>.wav' (in <project>/live/) analyses a finished live_record take instead, with bars=[a, b]
-    in the set's own bar numbers; works after live_stop too. deck='B' hears only that deck, after its strip, even
-    while it is cued (off the air): the headphones for preparing the next part."""
+    """Hear a running set's output: analyse its last complete bars as text, in the live set's bar numbers. This is the
+    audio after the safety chain. Reach for it to judge how the set sounds now, or a finished take. live_status reports
+    levels and health without analysing, and the analyze_* ops read a song's render offline.
+
+    Args:
+        bars: how many of the last complete bars (default 4, at most 32); with recording=, [a, b] in the set's bar
+            numbers.
+        view: bars (level, bands, centroid, onsets, chord per bar, the default) | envelope (level per 16th, max 8 bars)
+            | pitches | drums | chords.
+        band: with view='envelope', one band: sub, bass, lowmid, mid, himid or air; default the full range.
+        recording: a finished live_record take, 'rec_<time>.wav' in <project>/live/ (or a path), analysed instead; works
+            after live_stop too.
+        deck: a deck ('B') to hear alone, after its strip, even while it is cued (off the air): the headphones for
+            preparing the next part.
+    """
     if view not in VIEWS:
         raise OpError(f"view={view!r}; use one of {', '.join(VIEWS)}")
     if recording:
@@ -632,21 +767,35 @@ def live_listen(project: str, bars=4, view: str = 'bars', band: str = None, reco
 
 @op()
 def live_record(project: str, on: bool = True) -> str:
-    """Record the live output (after the safety chain) to <project>/live/rec_<time>.wav; on=False stops it."""
+    """Start or stop recording a running set's output (after the safety chain) to <project>/live/rec_<time>.wav, from
+    the next full bar, with a .json beside it (bpm, first bar, tempo changes) for live_listen(recording=). Reach for it
+    to keep the set as audio. live_played keeps what someone played on their keys as notes, render makes a song's audio
+    offline. live_stop closes a take still open.
+
+    Args:
+        on: True (default) starts a take; False stops it.
+    """
     return _call(project, 'record', on=on)
 
 
 @op()
 @heavy()
 def live_parity(song: str, bars: list, tracks: list = None) -> str:
-    """Does this song play on a deck as it renders in the studio? Renders bars=[a, b] in the studio and plays them
-    on a silent engine of its own (no live_start needed, nothing is late), then compares each track, each bus and
-    the mix: level, envelope, octave bands, and the residual (how close to sample for sample; -100 dB and below is
-    identical; under -80 dB nobody can tell). Judged from the second bar: in the first, the studio rings in what came before the window and a
-    deck starts clean (its own line, 'edge'). Each part is judged at its best lag: within 3 ms it reads 'ok (same,
-    offset N samples ...)', further off it DIFFERS (looked for up to 100 ms either way). Each track says how fast it
-    renders live (x realtime, in one process, a worker's pace). tracks limits both sides to those tracks. Takes about
-    as long as rendering the bars twice. Also api.live_parity."""
+    """Check whether a song plays on a deck as it renders in the studio. Renders the bars in the studio and plays them
+    on a silent engine of its own (no live_start needed, nothing is late), then compares each track, each bus and the
+    mix: level, envelope, octave bands, and the residual (how close to sample for sample; -100 dB and below is
+    identical; under -80 dB nobody can tell). Reach for it when a song may sound different on a deck than in its render.
+    deck_cost times a deck's first bar instead.
+    Judged from the second bar: in the first, the studio rings in what came before the window and a deck starts clean
+    (its own line, 'edge'). Each part is judged at its best lag: within 3 ms it reads 'ok (same, offset N samples ...)',
+    further off it DIFFERS (looked for up to 100 ms either way). Each track says how fast it renders live (x realtime,
+    in one process, a worker's pace). Takes about as long as rendering the bars twice. Also api.live_parity.
+
+    Args:
+        song: the song: a bare song name (the songs folder) or its project folder.
+        bars: [a, b], the song bars to compare (inclusive), e.g. [9, 16].
+        tracks: track names to limit both sides to (the mix is then theirs alone); default every track.
+    """
     from . import parity
     song = settings.project_dir(song, new='')             # a bare song name: the songs folder (ledger:M375)
     if not os.path.exists(os.path.join(song, 'project.json')):
@@ -669,14 +818,20 @@ def live_parity(song: str, bars: list, tracks: list = None) -> str:
 
 @op()
 def live_device(project: str, device: str = 'default', follow: bool = None, reopen: bool = True) -> str:
-    """Move a running set to another audio output without stopping it: the timeline, the queue and the audio mixed
-    ahead carry on, with a gap of about a second. device: 'default' (the system's default output now: use it after
-    connecting a Bluetooth speaker), a name or part of one ('JBL'), an index, or 'none'. With device 'default' the
-    engine also follows the system default by itself (checked every few seconds; follow=False stops that), and a
-    device that stops taking audio (a speaker switched off) falls back to the default. reopen=False only sets
-    follow and stays on the output it has (no gap); the phone page's Output switch does the same.
-    device='none' turns the room speaker off mid-set (listening on the phone instead): the clock, the queue, streams,
-    recording and live_listen carry on, and device='default' (or a name) turns it back on, no restart."""
+    """Move a running set to another audio output without stopping it: the timeline, the queue and the audio mixed ahead
+    carry on, with a gap of about a second. Reach for it after connecting a Bluetooth speaker, or to turn the room
+    speaker off mid-set and back on. live_stream sends the set over the network instead. With device 'default' the
+    engine also follows the system default by itself (checked every few seconds), and a device that stops taking audio
+    (a speaker switched off) falls back to the default. device='none' turns the room speaker off (listening on the phone
+    instead): the clock, the queue, streams, recording and live_listen carry on, and device='default' (or a name) turns
+    it back on, no restart.
+
+    Args:
+        device: 'default' (the system's default output now), a name or part of one ('JBL'), an index, or 'none' (no room
+            speaker).
+        follow: False stops following the system default, True follows it again; None keeps the setting.
+        reopen: False only sets follow and stays on the output it has (no gap), as the phone page's Output switch does.
+    """
     if not reopen:
         return _call(project, 'device', follow=follow, reopen=False, timeout=20)
     return _call(project, 'device', device=device, follow=follow, timeout=20)
@@ -684,11 +839,16 @@ def live_device(project: str, device: str = 'default', follow: bool = None, reop
 
 @op()
 def live_stream(project: str, name: str = 'master') -> str:
-    """Where to listen to the set over the network: the master, a bus ('bus:lucy') or a deck ('deck:A') as raw PCM
-    (int16 little-endian, stereo, 44.1 kHz) on the engine's localhost port, GET /stream?name=.... A bus streamed on
-    its own lets a VR stage play each object's sound at its place (route Lucy's tracks to bus 'lucy'); each stream
-    has its own safety limiter. The engine listens on localhost only: a page on another device reaches it through
-    its own server, which relays the stream. A stream plays sound wherever it is received: tell the user first."""
+    """Show where to listen to a running set over the network: the master, a bus or a deck as raw PCM (int16
+    little-endian, stereo, 44.1 kHz) on the engine's localhost port, GET /stream?name=.... Reach for it to feed a VR
+    stage or a page. live_device changes the room output, live_record writes the set to a file. A bus streamed on its
+    own lets a VR stage play each object's sound at its place (route Lucy's tracks to bus 'lucy'); each stream has its
+    own safety limiter. The engine listens on localhost only: a page on another device reaches it through its own
+    server, which relays the stream. A stream plays sound wherever it is received: tell the user first.
+
+    Args:
+        name: 'master' (default), 'bus:<name>' or 'deck:<name>'.
+    """
     r = _call(project, 'stream', name=name)
     with open(_info_path(project), encoding='utf8') as f:
         port = json.load(f)['port']
@@ -701,46 +861,62 @@ def live_map(project: str, control: str, target: str = None, param: str = 'volum
              curve: str = 'linear', at: str = 'now', remove: bool = False, midi: str = None, source: str = None,
              channel: int = None, mode: str = 'absolute', action: dict = None, step: float = None,
              accel=None) -> str:
-    """Map a named control (a knob, slider or switch on the VR stage, any client, or a MIDI controller's knob, fader,
-    pad or bend wheel) to a live parameter, so its moves apply in the engine at once with no agent in the loop.
-    target: a track, 'bus:<name>' or 'deck:<name>'. param: 'volume_db', 'pan' (tracks), a deck's
-    'low_db'/'mid_db'/'high_db'/'filter'/'volume_db', or an effect param 'fx:<index or type>.<param>'
-    ('fx:filter.cutoff', 'fx:delay.mix'). The control sends 0..1; range=[value at 0, value at 1]; curve 'linear',
-    'log' (Hz, ratios), 'switch' (below 0.5 = the first value), or 'raw' (the value passes in the param's own units;
-    not for MIDI). at: when a move lands for effect and deck params ('now', 'next_bar'). Every move is logged by bar:
-    live_controls reads them back as automation. remove=True unmaps.
-    MIDI as the source: midi='cc:<0-127>' (a knob or fader, 0..127 as 0..1), 'cc14:<0-31>' (a 14-bit pair, MSB n
-    and LSB n+32), 'bend' (the wheel; centre = 0.5), 'pressure' (channel aftertouch), 'note:<36 or C2>' (a pad:
-    held = 1, released = 0), 'program:<1-128>' (a program change, numbered from 1 as a GM list or the
-    controller's screen shows it: a footswitch or a preset button; it fires an action, or with mode='toggle' flips
-    a param), 'poly' (polyphonic aftertouch: the hardest-pressed key held) or 'poly:<60 or C4>' (that key's), or
-    'mpe:pressure', 'mpe:bend', 'mpe:timbre' (an MPE note's own pressure, bend or cc:74, the newest note held winning,
-    on the member channels of the zone the input plays in: live_midi(mpe=...) or the controller's own MPE
-    configuration, else the lower zone; no channel=). A poly or mpe map takes that expression only: the keys still
-    play. source: the MIDI input (midi_sources; optional when there is one), opened by the map
-    even when no keys are patched; channel: 1 to 16 (default every channel). mode: 'absolute' (the param jumps to the
-    knob), 'pickup' (it moves only once the knob reaches the param's value, so nothing jumps after the agent or the
-    stage moved it), 'relative' (an endless encoder sending two's complement steps, 1..63 up, 127..65 down) or
-    'relative64' (64 = still, 65 up, 63 down), each step 1/128 of the range (step= sets it per map: 1/32 for a
-    coarse encoder, 1/512 for a fine one), from the param's value now (fast steps add up). accel: a fast turn moves
-    further, as on a hardware synth's encoder: a tick 0.1 s or more after the last moves one step, a faster one more
-    (twice as fast, twice as far), up to accel steps (above 1, at most 16; True = 4). Off by default; live_status
-    shows it. Use it when one encoder must both sweep the range quickly and set it finely. 'toggle'
-    (a pad or a button flips between the range's ends on each press: 64 or more after a release, or a repeat 0.1 s
-    or more after the last with no release). Several maps may share one MIDI control (one
-    knob, several params; reverse a range to move one the other way). A bound message is a control, not a key: it
-    is not played or logged by live_midi. Not sure what a knob sends? live_controls(source=<input>) listens.
-    A pad or a button as a trigger: action= instead of target and param fires a command on each press (a note-on, a
-    'cc:<n>' button reaching 64, or that program change; the release does nothing), with no agent in the loop. The
-    actions, as data with the arguments of the op they mirror: {'op': 'live_queue', 'clips': [...], 'section': ..., 'cancel_section': ...}
-    (a scene or a part: the clips, stops and section cut-over queue on each press, each clip at its own 'at',
-    default the next bar), {'op': 'live_tempo', 'bpm': 128, 'at': 'next_bar'}, {'op': 'live_transition', 'to':
-    'B', 'bars': 16, 'style': 'blend'}. The tracks and decks it names are checked when it is mapped; the reply of
-    each press comes in the engine's news, and live_controls lists the presses by bar. Mute a track from a pad with
-    a param map: target=<track>, param='volume_db', range=[0, -120], curve='switch', mode='toggle'. live_control
-    (value=1) fires an action map too. Reach for it when the person wants a knob, fader, pad, footswitch, the
-    pressure on a key (aftertouch) or an MPE note's own slide or pressure on their controller to move something in
-    the set."""
+    """Map a named control to a live parameter or to a command, so its moves apply in the running set at once with no
+    agent in the loop: a knob, slider or switch on the VR stage or any client, or a MIDI controller's knob, fader, pad,
+    bend wheel, footswitch or key pressure. Reach for it when the person wants a knob, fader, pad, footswitch, the
+    pressure on a key (aftertouch) or an MPE note's own slide or pressure on their controller to move something in the
+    set. live_fx moves a param once from the agent, live_control moves a mapped control by value, live_controls finds
+    what a knob sends.
+    Every move is logged by bar: live_controls reads them back as automation. Several maps may share one MIDI control
+    (one knob, several params; reverse a range to move one the other way). A bound message is a control, not a key: it
+    is not played or logged by live_midi. Mute a track from a pad with a param map: target=<track>, param='volume_db',
+    range=[0, -120], curve='switch', mode='toggle'.
+    MIDI messages (midi=): 'cc:<0-127>' (a knob or fader, 0..127 as 0..1), 'cc14:<0-31>' (a 14-bit pair, MSB n and LSB
+    n+32), 'bend' (the wheel; centre = 0.5), 'pressure' (channel aftertouch), 'note:<36 or C2>' (a pad: held = 1,
+    released = 0), 'program:<1-128>' (a program change, numbered from 1 as a GM list or the controller's screen shows
+    it: a footswitch or a preset button; it fires an action, or with mode='toggle' flips a param), 'poly' (polyphonic
+    aftertouch: the hardest-pressed key held) or 'poly:<60 or C4>' (that key's), or 'mpe:pressure', 'mpe:bend',
+    'mpe:timbre' (an MPE note's own pressure, bend or cc:74, the newest note held winning, on the member channels of the
+    zone the input plays in: live_midi(mpe=...) or the controller's own MPE configuration, else the lower zone; no
+    channel=). A poly or mpe map takes that expression only: the keys still play. Not sure what a knob sends?
+    live_controls(source=<input>) listens.
+    Modes (mode=): 'absolute' (the param jumps to the knob), 'pickup' (it moves only once the knob reaches the param's
+    value, so nothing jumps after the agent or the stage moved it), 'relative' (an endless encoder sending two's
+    complement steps, 1..63 up, 127..65 down) or 'relative64' (64 = still, 65 up, 63 down), each step a share of the
+    range (step=) from the param's value now (fast steps add up; accel= makes a fast turn go further, for one encoder
+    that must both sweep the range quickly and set it finely), 'toggle' (a pad or a button flips between the range's
+    ends on each press: 64 or more after a release, or a repeat 0.1 s or more after the last with no release).
+    Actions (action=), as data with the arguments of the op they mirror: {'op': 'live_queue', 'clips': [...], 'section':
+    ..., 'cancel_section': ...} (a scene or a part: the clips, stops and section cut-over queue on each press, each clip
+    at its own 'at', default the next bar), {'op': 'live_tempo', 'bpm': 128, 'at': 'next_bar'}, {'op':
+    'live_transition', 'to': 'B', 'bars': 16, 'style': 'blend'}. A press is a note-on, a 'cc:<n>' button reaching 64, or
+    that program change; the release does nothing. The tracks and decks it names are checked when it is mapped; the
+    reply of each press comes in the engine's news, and live_controls lists the presses by bar. live_control(value=1)
+    fires an action map too.
+
+    Args:
+        control: the control's name, your choice ('filter_knob'); mapping a name again replaces its map (a failed remap
+            keeps the old one).
+        target: a track, 'bus:<name>' or 'deck:<name>'; left out with action=.
+        param: 'volume_db' (default), 'pan' (tracks), a deck's 'low_db'/'mid_db'/'high_db'/'filter'/'volume_db', or an
+            effect param 'fx:<index or type>.<param>' ('fx:filter.cutoff', 'fx:delay.mix').
+        range: [value at 0, value at 1] (the control sends 0..1); needed unless curve='raw'.
+        curve: 'linear' (default), 'log' (Hz, ratios; a range above 0), 'switch' (below 0.5 = the first value), or 'raw'
+            (the value passes in the param's own units; not for MIDI).
+        at: when a move lands for effect and deck params: 'now' (default) or 'next_bar'.
+        remove: True unmaps the control.
+        midi: the MIDI message that moves it (above), e.g. 'cc:74'; None for a control the stage or an agent moves.
+        source: the MIDI input (midi_sources; optional when there is one), opened by the map even when no keys are
+            patched.
+        channel: the MIDI channel, 1 to 16; default every channel.
+        mode: how a MIDI control moves the param: 'absolute' (default), 'pickup', 'relative', 'relative64' or 'toggle'
+            (above).
+        action: a command fired on each press, instead of target and param (above).
+        step: a relative encoder's step as a share of the range (default 1/128; 1/32 for a coarse encoder, 1/512 for a
+            fine one).
+        accel: a fast turn moves further: a tick 0.1 s or more after the last moves one step, a faster one more (twice
+            as fast, twice as far), up to accel steps (above 1, at most 16; True = 4). Off by default.
+    """
     return _call(project, 'map', control=control, target=target, param=param, range=range, curve=curve, at=at,
                  remove=remove, midi=midi, source=source, channel=channel, mode=mode,
                  **{k: v for k, v in (('action', action), ('step', step), ('accel', accel)) if v is not None})
@@ -748,9 +924,18 @@ def live_map(project: str, control: str, target: str = None, param: str = 'volum
 
 @op()
 def live_control(project: str, control: str, value: float) -> str:
-    """Move a mapped control (what the stage sends when a knob turns; an agent can turn one too, the same way).
-    value: 0..1, or the param's own units for a 'raw' map. Applies at once and is logged with its bar. A map with an
-    action fires it on 0.5 or more; the reply is the action's."""
+    """Move a mapped control of a running set by value, as if its knob turned: the map live_map made applies at once,
+    and the move is logged with its bar (live_controls reads it back as automation). This is what the VR stage sends
+    when a knob turns; an agent can turn one the same way. Reach for it to drive a mapped knob, fader or pad from the
+    agent, or to try a map. live_fx changes an effect param directly (with a glide), live_map makes or changes the map.
+    A map with an action fires it on a value of 0.5 or more (below does nothing), and the reply is the action's;
+    otherwise the reply gives the value applied in the param's units and the bar.
+
+    Args:
+        control: the control's name, as live_map named it (live_status lists the maps).
+        value: the control's position, 0..1 (the map's range and curve turn it into the param's value), or the param's
+            own units for a 'raw' map.
+    """
     r = _call(project, 'control', control=control, value=value)
     if 'fired' in r:
         return _news(r, f"{control} fired at {r['bar']}: {r['fired']}")
@@ -759,13 +944,20 @@ def live_control(project: str, control: str, value: float) -> str:
 
 @op()
 def live_controls(project: str, control: str = None, last: int = 20, source: str = None) -> str:
-    """The control moves of this set as automation: for each control, its target and [bar, value] points in this
-    engine's bars (the last `last` of them), ready to become automation_set points in a studio project. MIDI moves
-    are logged the same way. It also lists what the open MIDI inputs sent that no map takes (input, 'cc:74' or
-    'note:36' or 'bend', channel, last value): the numbers live_map(midi=...) needs. source=<input> opens that input
-    to listen for 120 s (a controller with nothing mapped yet; each call restarts it, a map on it keeps it open): ask
-    the person to move the knob, then call again. Reach for it when you need to know what a knob or pad on the
-    person's controller sends (its cc or note number and channel) before live_map."""
+    """Show the control moves of a running set as automation, changing nothing in the set: for each control, its target
+    and [bar, value] points in this engine's bars, ready to become automation_set points in a studio project, and the
+    bars where an action map fired. MIDI moves are logged the same way. It also lists what the open MIDI inputs sent
+    that no map takes (input, 'cc:74' or 'note:36' or 'bend', channel, last value): the numbers live_map(midi=...)
+    needs. Reach for it when you need to know what a knob or pad on the person's controller sends (its cc or note number
+    and channel) before live_map, or to keep a set's moves. live_control moves one control, midi_sources lists the
+    inputs.
+
+    Args:
+        control: one control's name; default every control (and the unmapped MIDI heard).
+        last: how many of each control's newest points or presses to show (default 20).
+        source: a MIDI input to listen to for 120 s (a controller with nothing mapped yet; each call restarts it, a map
+            on it keeps it open): ask the person to move the knob, then call again.
+    """
     return _call(project, 'controls', control=control, last=last, source=source)
 
 
@@ -783,8 +975,9 @@ def _check_instrument(project, instrument):
 
 @op()
 def midi_sources() -> str:
-    """The MIDI inputs this computer has now (keyboards, pads, loopMIDI ports), by name. A running live engine also
-    notices one plugged in and says so; live_midi plays one through the set."""
+    """List the MIDI inputs this computer has now (keyboards, pads, loopMIDI ports), by name, changing nothing; no live
+    set needed. Reach for it for the source name live_midi, live_map and live_midi_clock_in take. midi_ports lists the
+    outputs (live_midi_out, live_midi_clock). A running live engine also notices an input plugged in and says so."""
     from .. import midi
     names = midi.sources()
     if not names:
@@ -798,32 +991,42 @@ def midi_sources() -> str:
 def live_midi(project: str, source: str = None, track: str = None, instrument=None, volume_db: float = None,
               transpose: int = None, channel: int = None, remove: bool = False, lanes: dict = None,
               mpe=None) -> str:
-    """Play a MIDI input (a keyboard, a pad, a loopMIDI port) through the live set: the person plays along from the
-    same speakers. source: the input's name or a unique part of it (midi_sources), or 'screen keys' (the on-screen
-    keys page, live_keys_page); with no source, says what is plugged in and what is patched. What it plays: track='<live track>' (that track's sound, its baked effects
-    included) or instrument=... (as live_track takes it: 'preset:<name>', a dict, a code voice). Call again with
-    another track or instrument to swap: the old sound plays until the new notes land. The notes render once on
-    the render workers (C2 to C7, or a kit's pads; a few seconds to a minute); a key then sounds one output buffer
-    after the press (live_status says how long). Played keys skip the track's effects and the safety limiter (a
-    soft clip guards them). volume_db: the keys' level, at most +6 (default: the track's fader, or -6 dB for an
-    instrument). transpose: semitones; channel: 1 to 16 (0 = every channel, the
-    default). Every key is logged with the beat it sounded against to <project>/live/midi/<source>.jsonl
-    (live_played reads it back as notes). remove=True unpatches.
-    Expression: when the sound is a performer voice with lanes (voice_help lists them), pitch bend drives its bend
-    lane (+-2 semitones), the mod wheel (cc:1) its vib lane (0..50 cents) and channel pressure (and poly pressure,
-    per key) its level lane (0..+6 dB), on the notes of that channel. lanes: the map as data, as midi_write takes it,
-    {lane: {'midi': 'bend' | 'pressure' | 'cc:<n>', 'range': [lo, hi]}} or {lane: None} to turn one off; a lane
-    named here is driven even when the sound does not have it (e.g. {'bend': {'midi': 'bend', 'range': 12}} on a
-    synth). Live, a key plays a note rendered ahead, so lanes move it only as pitch and gain: bend, vib and level.
-    mpe: an MPE controller, each note on its own channel with its own bend (+-48) and pressure, and a master channel
-    whose values add to every note of its zone. True: the zones the controller configured, else the lower zone;
-    'lower': the lower zone (channel 1 the master, 2-16 a note each); 'upper': the upper zone (channel 16 the
-    master, 15 down to 1). The controller's own MPE Configuration Message (RPN 6, sent when it connects) sets the zones and
-    their sizes, both zones of a split keyboard included (a zone you named shrinks to make room, as the MPE spec
-    says), and the news says so; mpe=False plays each channel as its own part and ignores it, and so does a patch
-    on one channel (channel=). A message bound with live_map stays that map's control.
-    Tell the person before their keys first sound. Reach for it when the person wants to play their MIDI keyboard,
-    pads or MPE keyboard through the set, its pitch bend wheel, pressure and mod wheel included."""
+    """Play a MIDI input (a keyboard, a pad, a loopMIDI port, the on-screen keys) through a running set, so the person
+    plays along from the same speakers; or unpatch it. Reach for it when the person wants to play their MIDI keyboard,
+    pads or MPE keyboard through the set, its pitch bend wheel, pressure and mod wheel included. live_map makes a knob
+    or pad move a param instead, live_arp and live_midi_fx change what the keys play, live_played reads back what was
+    played.
+    With no source, it says what is plugged in and what is patched. Call again with another track or instrument to swap:
+    the old sound plays until the new notes land. The notes render once on the render workers (C2 to C7, or a kit's
+    pads; a few seconds to a minute); a key then sounds one output buffer after the press (live_status says how long).
+    Played keys skip the track's effects and the safety limiter (a soft clip guards them). Every key is logged with the
+    beat it sounded against to <project>/live/midi/<source>.jsonl (live_played reads it back as notes).
+    Expression: when the sound is a performer voice with lanes (voice_help lists them), pitch bend drives its bend lane
+    (+-2 semitones), the mod wheel (cc:1) its vib lane (0..50 cents) and channel pressure (and poly pressure, per key)
+    its level lane (0..+6 dB), on the notes of that channel. A lane named in lanes= is driven even when the sound does
+    not have it (e.g. {'bend': {'midi': 'bend', 'range': 12}} on a synth). Live, a key plays a note rendered ahead, so
+    lanes move it only as pitch and gain: bend, vib and level.
+    MPE: each note on its own channel with its own bend (+-48) and pressure, and a master channel whose values add to
+    every note of its zone. The controller's own MPE Configuration Message (RPN 6, sent when it connects) sets the zones
+    and their sizes, both zones of a split keyboard included (a zone you named shrinks to make room, as the MPE spec
+    says), and the news says so. A message bound with live_map stays that map's control. Tell the person before their
+    keys first sound.
+
+    Args:
+        source: the input's name or a unique part of it (midi_sources), or 'screen keys' (live_keys_page); None reports
+            what is plugged in and patched.
+        track: a live track whose sound the keys play, its baked effects included.
+        instrument: a sound for the keys instead of a track, as live_track takes it: 'preset:<name>', a dict, a code
+            voice.
+        volume_db: the keys' level, at most +6; default the track's fader, or -6 dB for an instrument.
+        transpose: semitones added to every key.
+        channel: the channel to take, 1 to 16; 0 or None = every channel (the default).
+        remove: True unpatches the input.
+        lanes: the expression map as data, as midi_write takes it: {lane: {'midi': 'bend' | 'pressure' | 'cc:<n>',
+            'range': [lo, hi]}}, or {lane: None} to turn one off.
+        mpe: an MPE controller: True (the zones it configured, else the lower), 'lower' (ch 1 the master, 2-16 a note
+            each), 'upper' (ch 16 the master, 15 down to 1); False plays each channel as its own part.
+    """
     if instrument is not None:
         instrument = _check_instrument(project, instrument)
     return _call(project, 'midi', source=source, track=track, instrument=instrument, volume_db=volume_db,
@@ -836,27 +1039,43 @@ def live_arp(project: str, source: str = None, pattern=None, degrees: list = Non
              octave: list = None, cutoff=None, pan=None, transpose: int = None, key: str = None, scale=None,
              restart: str = None, swing: float = None, latch: bool = None, at: str = 'next_bar',
              off: bool = False) -> str:
-    """An arpeggiator on a patched input (live_midi: a keyboard, a loopMIDI port or 'screen keys'): its keys stop
-    sounding as they are pressed and drive steps on the set's beat instead, landing on the beat the person hears.
-    The same core as the studio's track_arp: same settings, same notes. Any subset of settings changes only those;
-    the first call starts it with the defaults for the rest. with no source: says which arps are on.
-    Note source (one of): pattern 'up' (default), 'down', 'updown', 'downup', 'order' (as pressed), 'random',
-    'chord', or a list of held-key numbers ([1, 3, 2, 4]; 1 = the lowest held key, past the last goes up an octave,
-    0 = a rest); degrees: scale steps above the lowest held key ([0, 2, 4, 7], None = a rest; needs key and scale);
-    notes: an exact step list 'A3 C4 E4 A4 | F3 A3 C4 F4', one bar per '|' group, switching on bar lines, each
-    group cycling inside its bar ('.' a rest, 'C4,E4' two at once); it plays with no keys held.
-    rate: beats per step (default 0.25 = 16ths, 1/3 = 8th triplets; 1/64 to 4). octaves: 1 to 4 (default 1).
-    key ('A', 'F#') + scale ('minor',
-    'major', 'dorian' ... or semitones [0, 2, 3, ...]): held keys snap onto the scale; on a step list, key= moves
-    it from the key it was given with, each note kept on its scale degree. transpose: semitones.
-    Per step (a number, or a list cycling on its own length; [] clears): gate (fraction of a step, 0.5),
-    velocity (1-127; default the key's own), accent (0/1: velocity 127), slide (0/1: the step ties into the next;
-    live it re-attacks, the studio's mono synths glide), octave (-3 to 3), cutoff (Hz: a low-pass on that step's
-    note), pan (-1 to 1). restart: 'key' (default: a key pressed starts the pattern again at the next step),
-    'bar', 'off'. swing: 0 to 0.5 of a step, every second step. latch=True: keys keep playing after release until
-    a new chord is pressed. at: when it starts or changes ('next_bar' default, 'now', 'next_4', 'bar:17').
-    off=True stops it (at= a bar line too). live_status shows its state. live_played still logs the keys pressed,
-    not the steps. Not yet: the input's bend, pressure and mod wheel (live_midi lanes) do not move the steps."""
+    """Turn on, change or stop an arpeggiator on a patched input of a running set (live_midi: a keyboard, a loopMIDI
+    port or 'screen keys'): its keys stop sounding as they are pressed and drive steps on the set's beat instead,
+    landing on the beat the person hears. Reach for it when the person plays keys live and wants the chords they hold
+    played as steps. track_arp does the same to a song track's written chords at render, with the same core: same
+    settings, same notes. Any subset of settings changes only those; the first call starts it with the defaults for the
+    rest. With no source, it says which arps are on; live_status shows their state. live_played still logs the keys
+    pressed, not the steps. Not yet: the input's bend, pressure and mod wheel (live_midi lanes) do not move the steps.
+    Per-step settings (gate, velocity, accent, slide, octave, cutoff, pan) take a number, or a list cycling on its own
+    length; [] clears one.
+
+    Args:
+        source: the patched input (its name or a unique part); None reports the arps that are on.
+        pattern: 'up' (default), 'down', 'updown', 'downup', 'order' (as pressed), 'random', 'chord', or held-key
+            numbers ([1, 3, 2, 4]; 1 = the lowest held, past the last goes up an octave, 0 = a rest).
+        degrees: instead of pattern, scale steps above the lowest held key ([0, 2, 4, 7], None = a rest); needs key and
+            scale.
+        notes: instead of pattern, an exact step list 'A3 C4 E4 A4 | F3 A3 C4 F4', one bar per '|' group, each cycling
+            inside its bar ('.' a rest, 'C4,E4' two at once); plays with no keys held.
+        rate: beats per step, 1/64 to 4 (default 0.25 = 16ths; 1/3 = 8th triplets).
+        octaves: octaves the pattern climbs through, 1 to 4 (default 1).
+        gate: per step, the note's length as a fraction of a step (default 0.5).
+        velocity: per step, 1 to 127; default the key's own.
+        accent: per step, 0 or 1 (1 = velocity 127).
+        slide: per step, 0 or 1: the step ties into the next (live it re-attacks; the studio's mono synths glide).
+        octave: per step, an octave shift, -3 to 3.
+        cutoff: per step, a low-pass cutoff in Hz on that step's note.
+        pan: per step, -1 to 1.
+        transpose: semitones added to every step.
+        key: the key's root ('A', 'F#'), with scale: held keys snap onto the scale; on a step list, key= moves it from
+            the key it was given with, each note kept on its scale degree.
+        scale: 'minor', 'major', 'dorian' ... or semitones [0, 2, 3, ...]; goes with key.
+        restart: 'key' (default: a key pressed starts the pattern again at the next step), 'bar' or 'off'.
+        swing: 0 to 0.5 of a step, on every second step.
+        latch: True keeps the keys playing after release until a new chord is pressed.
+        at: when it starts or changes: 'next_bar' (default), 'now', 'next_4', 'bar:17'.
+        off: True stops it (at= a bar line too).
+    """
     return _call(project, 'arp', source=source, pattern=pattern, degrees=degrees, notes=notes, rate=rate,
                  octaves=octaves, gate=gate, velocity=velocity, accent=accent, slide=slide, octave=octave,
                  cutoff=cutoff, pan=pan, transpose=transpose, key=key, scale=scale, restart=restart, swing=swing,
@@ -866,48 +1085,62 @@ def live_arp(project: str, source: str = None, pattern=None, degrees: list = Non
 @op()
 def live_midi_fx(project: str, source: str = None, chain: list = None, at: str = 'next_bar',
                  off: bool = False) -> str:
-    """MIDI effects on a patched input's keys (live_midi: a keyboard, a loopMIDI port or 'screen keys'): each key
-    plays what a chain of Ableton-style effects makes of it, Chord, Scale, Pitch, Velocity, Note Length and Random.
-    The same core and chain as the studio's track_midi_fx: the same key on the same beat makes the same notes live
-    and rendered, dice included. A recorded take (live_played) keeps the notes the chain made, dice as rolled
-    live, so written into a song it plays what was heard (raw=True there gives the keys). chain: a list of
-    effects applied in order; a new
-    chain replaces the old one. Effects (as track_midi_fx takes them):
-    {'type': 'chord', 'intervals': [0, 4, 7], 'velocity': 0.8}; {'type': 'scale', 'key': 'A', 'scale': 'minor',
-    'mode': 'nearest' | 'up' | 'down' | 'drop'}; {'type': 'pitch', 'transpose': 12, 'lowest': 'C3', 'highest': 'C6',
-    'fold': False}; {'type': 'velocity', 'out': [40, 110], 'curve': 0.5, 'random': 10} or {'fixed': 100};
-    {'type': 'length', 'beats': 0.5} (every note the key starts ends that many beats after it sounded, on the set's
-    clock, whatever the key does) or {'scale': 2} (that multiple of how long the key was held; below 1 a note
-    ends at its key's release live, since the length is known only then); {'type': 'random', 'chance': 0.5,
-    'choices': 2, 'interval': 12, 'sign': 'up' | 'down' | 'both', 'seed': 0} (key + scale makes the moves scale
-    steps). A key's release ends exactly the notes it started, even when the chain changed while it was held. With
-    live_arp on the same input the chain runs first: the arp steps the notes it makes. at: when it starts, changes
-    or stops ('next_bar' default, 'now', 'next_4', 'bar:17'): keys pressed from that beat use it. off=True takes it
-    off. source alone: that input's chain; nothing: every chain on. live_status shows them. Tell the person what
-    their keys will do before it lands."""
+    """Set, change or take off a chain of MIDI effects on a patched input's keys in a running set (live_midi: a
+    keyboard, a loopMIDI port or 'screen keys'): each key plays what a chain of Ableton-style effects makes of it,
+    Chord, Scale, Pitch, Velocity, Note Length and Random. Reach for it when the person plays keys live and wants
+    chords, a scale or random notes from them. track_midi_fx sets the same chain on a song track offline, and the same
+    key on the same beat makes the same notes live and rendered, dice included.
+    A recorded take (live_played) keeps the notes the chain made, dice as rolled live, so written into a song it plays
+    what was heard (raw=True there gives the keys). A key's release ends exactly the notes it started, even when the
+    chain changed while it was held. With live_arp on the same input the chain runs first: the arp steps the notes it
+    makes. live_status shows the chains. Tell the person what their keys will do before it lands.
+    Effects (as track_midi_fx takes them): {'type': 'chord', 'intervals': [0, 4, 7], 'velocity': 0.8}; {'type': 'scale',
+    'key': 'A', 'scale': 'minor', 'mode': 'nearest' | 'up' | 'down' | 'drop'}; {'type': 'pitch', 'transpose': 12,
+    'lowest': 'C3', 'highest': 'C6', 'fold': False}; {'type': 'velocity', 'out': [40, 110], 'curve': 0.5, 'random': 10}
+    or {'fixed': 100}; {'type': 'length', 'beats': 0.5} (every note the key starts ends that many beats after it
+    sounded, on the set's clock, whatever the key does) or {'scale': 2} (that multiple of how long the key was held;
+    below 1 a note ends at its key's release live, since the length is known only then); {'type': 'random', 'chance':
+    0.5, 'choices': 2, 'interval': 12, 'sign': 'up' | 'down' | 'both', 'seed': 0} (key + scale makes the moves scale
+    steps).
+
+    Args:
+        source: the patched input (its name or a unique part); given alone, shows its chain; None with no chain lists
+            every chain on.
+        chain: a list of effects (above), applied in order; a new chain replaces the old one.
+        at: when it starts, changes or stops: 'next_bar' (default), 'now', 'next_4', 'bar:17'; keys pressed from that
+            beat use it.
+        off: True takes the chain off.
+    """
     return _call(project, 'midi_fx', source=source, chain=chain, at=at, off=off)
 
 
 @op()
 def live_midi_out(project: str, track: str = None, port: str = None, channel: int = None, audio: bool = None,
                   offset_ms: float = None, at: str = 'now', remove: bool = False, program: int = None) -> str:
-    """Send a live track's notes out as MIDI to a port: a hardware synth, or a loopMIDI port (Windows) or the IAC
-    bus (Mac) into Ableton, FL Studio or any DAW, whose instrument then plays the part. Reach for it when the person
-    wants a set's part played by their own synth or plugin, or ismail's notes in their DAW while the set plays.
-    track: a live track, or a deck's part ('A.bass'); port: an output's name or a unique part of it (midi_ports
-    lists them); channel: 1 to 16 (default: 10 for a kit or drum, else the lowest free one on that port). Every note
-    its clips play from `at` (default 'now': the first beat the mixer has not mixed) goes out with its velocity and
-    length, transposed with its deck, at the moment its audio would reach the speakers, so the synth lines up with
-    the set. audio=False takes the track off the speakers and the render workers (the synth is its sound); True
-    brings it back (from its next renders, a few seconds). offset_ms: moves every message on that port later, or
-    earlier when negative, to meet a synth's or a DAW's own delay (-500 to 2000; set it by ear against the kick).
-    Call again to change channel, audio or offset; another port moves it. remove=True stops it: each held note gets
-    its note-off, then All Notes Off (CC 123) on its channel. A stop or the set's end does the same. With no track:
-    the outputs, the routes and the clock. Clock out: live_midi_clock.
-    program: a program change on the route's channel, 1 to 128 as a GM list or the synth's screen numbers them
-    (1 piano, 33 acoustic bass, 81 square lead in GM), so the synth picks that sound: on a new route at its start,
-    on a route already there at `at` (a sound change on the next bar line), just before the notes of that beat. A
-    port change sends it again to the new port."""
+    """Send a live track's notes out as MIDI to a port: a hardware synth, or a loopMIDI port (Windows) or the IAC bus
+    (Mac) into Ableton, FL Studio or any DAW, whose instrument then plays the part. Reach for it when the person wants a
+    set's part played by their own synth or plugin, or ismail's notes in their DAW while the set plays. live_midi_clock
+    sends the tempo only, midi_write writes a song's notes to a file.
+    Every note its clips play from `at` goes out with its velocity and length, transposed with its deck, at the moment
+    its audio would reach the speakers, so the synth lines up with the set. Call again to change channel, audio, offset
+    or program; another port moves it. A stop or the set's end sends each held note its note-off, then All Notes Off (CC
+    123). With no track: the outputs, the routes and the clock. A program change goes just before the notes of its beat,
+    and again to a new port when the route moves.
+
+    Args:
+        track: a live track, or a deck's part ('A.bass'); None reports the outputs, the routes and the clock.
+        port: an output's name or a unique part of it (midi_ports lists them).
+        channel: 1 to 16; default 10 for a kit or drum, else the lowest free one on that port.
+        audio: False takes the track off the speakers and the render workers (the synth is its sound); True brings it
+            back (from its next renders, a few seconds).
+        offset_ms: moves every message on that port later, or earlier when negative, -500 to 2000, to meet a synth's or
+            DAW's own delay (set it by ear against the kick).
+        at: when notes start going out: 'now' (default: the first beat the mixer has not mixed) or a live_queue `at`
+            value.
+        remove: True stops the route: each held note gets its note-off, then All Notes Off (CC 123) on its channel.
+        program: a program change, 1 to 128 as GM or the synth's screen numbers them (1 piano, 33 acoustic bass, 81
+            square lead in GM): on a new route at its start, else at `at`.
+    """
     return _call(project, 'midi_out', track=track, port=port, channel=channel, audio=audio, offset_ms=offset_ms,
                  at=at, remove=remove, **({'program': program} if program is not None else {}))
 
@@ -915,16 +1148,23 @@ def live_midi_out(project: str, track: str = None, port: str = None, channel: in
 @op()
 def live_midi_clock(project: str, port: str = None, on: bool = True, position: bool = False,
                     offset_ms: float = None) -> str:
-    """Send MIDI clock from the live set to a port, so Ableton, FL Studio or a drum machine plays at the set's
-    tempo and starts on its bar line. Reach for it when another app or a hardware box should play in time with the
-    set.
+    """Send MIDI clock from a running set to a port, so Ableton, FL Studio or a drum machine plays at the set's tempo
+    and starts on its bar line; or stop it. Reach for it when another app or a hardware box should play in time with the
+    set. live_midi_clock_in makes the set follow another app's clock instead, live_midi_timecode sends its position
+    (MTC), live_link syncs over the network.
     24 pulses per quarter note at the set's tempo (one tempo per set) start at once, so the receiver can lock to it;
-    Start goes out right before the first pulse of the next bar line, which becomes the other app's bar 1.
-    position=True sends that bar's Song Position Pointer first and Continue instead of Start, for a DAW that follows
-    song position (it lands on the same bar number). on=False sends Stop; the set's end sends Stop too. offset_ms:
-    as live_midi_out (shared by the port). The other app must take clock in from that port: in Ableton, the
-    port's Sync on (Preferences, Link/Tempo/MIDI), then EXT; in FL Studio, the port enabled as an input in MIDI
-    settings with its sync on, then external sync. With no port: what is sending (live_status says it too)."""
+    Start goes out right before the first pulse of the next bar line, which becomes the other app's bar 1. The set's end
+    sends Stop too. The other app must take clock in from that port: in Ableton, the port's Sync on (Preferences,
+    Link/Tempo/MIDI), then EXT; in FL Studio, the port enabled as an input in MIDI settings with its sync on, then
+    external sync. With no port: what is sending (live_status says it too).
+
+    Args:
+        port: an output's name or a unique part of it (midi_ports); None reports what is sending.
+        on: True (default) sends clock; False sends Stop.
+        position: True sends that bar's Song Position Pointer first and Continue instead of Start, for a DAW that
+            follows song position (it lands on the same bar number).
+        offset_ms: as live_midi_out's, -500 to 2000 ms, shared by the port.
+    """
     return _call(project, 'midi_clock', port=port, on=on, position=position, offset_ms=offset_ms)
 
 
@@ -933,31 +1173,41 @@ def live_midi_clock_in(project: str, source: str = None, on: bool = True, transp
                        offset_ms: float = None, bandwidth_hz: float = None, tempo_tol_bpm: float = None,
                        phase_tol_ms: float = None, max_bend_pct: float = None, step_beats: int = None,
                        dropout_ms: float = None) -> str:
-    """The set follows another app's MIDI clock in: a DAW or a drum machine sets the set's tempo and beat, and
-    with transport='follow' its Start, Stop and Continue. Reach for it
-    when the set should follow, sync to or slave to an external clock, the tempo of my drum machine or my DAW, when
-    something else leads and ismail plays in time with it (the other way round, the set leading: live_midi_clock).
-    source: an input's name or a unique part of it (midi_sources; Ableton or FL Studio send it through a loopMIDI
-    port). The tempo comes from the 24 ticks per beat
-    through a loop filter (bandwidth_hz, default 0.5: a steady tempo change shows about 0.215 / bandwidth_hz s
-    late, 430 ms by default; higher follows sooner and wobbles more on a jittery clock). The set changes tempo the way
-    live_tempo does (its notes render again from the change), at the first beat its renders can reach, at most once
-    every step_beats (default one bar), and only when the tempo is off by more than tempo_tol_bpm (default 0.25) or
-    the beat by more than phase_tol_ms (default 4); each step bends the tempo by at most max_bend_pct (default 3)
-    to land ismail's beats on theirs. offset_ms: positive lands ismail later, for an app whose sound comes out late
-    (-500 to 2000; set it by ear against their kick).
-    transport: 'follow' (default): their Stop silences the set at once (its time and queue run on), Start or Continue
-    bring it back in on the first of their bar lines it can reach (ismail mixes ahead, so not their very first
-    beat): it runs through the silent stretch at the tempo that lands its own bar line there, and the reply's news
-    says "their bar 3 = ismail bar 17". Start counts from their bar 1, Continue from their Song Position. A Start
-    while the set plays silences it until that bar (one to two bars). 'tempo': tempo and beats only; their
-    transport is ignored. A dropout (no tick for dropout_ms, default 300) holds the last
-    tempo and says so; the set plays on. Clock out (live_midi_clock) and the arp follow the followed tempo. Clock in
-    and clock out on one port is refused (the set would chase its own clock). While it is on, live_tempo is refused.
-    Call again to change a setting; on=False lets go (the tempo holds). With no source: the inputs and the follow;
-    live_status shows it too. A video or a DAW's timecode: live_midi_timecode_in; an Ableton Link session:
-    live_link. Not yet: their meter (ismail's beats per bar is assumed), forwarding their Start/Stop to clock
-    out."""
+    """Follow another app's MIDI clock in: a DAW or a drum machine sets the running set's tempo and beat, and with
+    transport='follow' its Start, Stop and Continue. Reach for it when the set should follow, sync to or slave to an
+    external clock, the tempo of my drum machine or my DAW, when something else leads and ismail plays in time with it
+    (the other way round, the set leading: live_midi_clock).
+    The tempo comes from the 24 ticks per beat through a loop filter. The set changes tempo the way live_tempo does (its
+    notes render again from the change), at the first beat its renders can reach, in steps the settings below bound, to
+    land ismail's beats on theirs. A dropout (no tick for dropout_ms) holds the last tempo and says so; the set plays
+    on.
+    transport='follow': their Stop silences the set at once (its time and queue run on), Start or Continue bring it back
+    in on the first of their bar lines it can reach (ismail mixes ahead, so not their very first beat): it runs through
+    the silent stretch at the tempo that lands its own bar line there, and the reply's news says "their bar 3 = ismail
+    bar 17". Start counts from their bar 1, Continue from their Song Position. A Start while the set plays silences it
+    until that bar (one to two bars).
+    Clock out (live_midi_clock) and the arp follow the followed tempo. Clock in and clock out on one port is refused
+    (the set would chase its own clock). While it is on, live_tempo is refused. Call again to change a setting (one left
+    out keeps its value); with no source: the inputs and the follow; live_status shows it too. A video or a DAW's
+    timecode: live_midi_timecode_in; an Ableton Link session: live_link. Not yet: their meter (ismail's beats per bar is
+    assumed), forwarding their Start/Stop to clock out.
+
+    Args:
+        source: an input's name or a unique part of it (midi_sources; Ableton or FL Studio send it through a loopMIDI
+            port); None reports the inputs and the follow.
+        on: True (default) follows; False lets go (the tempo holds).
+        transport: 'follow' (default): their Start, Stop and Continue drive the set (above); 'tempo': tempo and beats
+            only, their transport ignored.
+        offset_ms: positive lands ismail later, for an app whose sound comes out late (-500 to 2000; set it by ear
+            against their kick).
+        bandwidth_hz: the loop filter, 0.05 to 5 (default 0.5): a steady tempo change shows about 0.215 / bandwidth_hz s
+            late; higher follows sooner and wobbles more on a jittery clock.
+        tempo_tol_bpm: the smallest tempo difference the set changes for, 0.01 to 5 BPM (default 0.25).
+        phase_tol_ms: the largest beat offset left alone, 0.5 to 50 ms (default 4).
+        max_bend_pct: the most one step may bend the tempo, 0.5 to 25 % (default 3).
+        step_beats: beats between tempo changes, 1 to 64 (default one bar).
+        dropout_ms: ms with no tick before the clock counts as lost, 50 to 5000 (default 300).
+    """
     return _call(project, 'midi_clock_in', source=source, on=on, transport=transport, offset_ms=offset_ms,
                  bandwidth_hz=bandwidth_hz, tempo_tol_bpm=tempo_tol_bpm, phase_tol_ms=phase_tol_ms,
                  max_bend_pct=max_bend_pct, step_beats=step_beats, dropout_ms=dropout_ms)
@@ -966,19 +1216,24 @@ def live_midi_clock_in(project: str, source: str = None, on: bool = True, transp
 @op()
 def live_midi_timecode(project: str, port: str = None, on: bool = True, rate=None, offset=None,
                        offset_ms: float = None) -> str:
-    """Send MIDI Time Code (MTC) from the live set to a port: the set's time from its start, so a DAW, an editor or
-    a tape machine that chases timecode follows the set's position. Reach for it when the set leads and another
-    app takes its time from it: send timecode to my DAW or my video editor (for tempo and beats, live_midi_clock).
-    rate: 24, 25 (default), 29.97 (drop-frame; '30df' says the same) or 30 frames per second, as the receiver is
-    set ('29.97' is drop-frame, MTC's own code for it; 29.97 non-drop is not yet). offset: the timecode the set's
-    start reads as, 'hh:mm:ss:ff' (e.g. '01:00:00:00') or seconds (default 0). Quarter frames go out four a frame,
-    each when its time reaches the speakers (as live_midi_out's notes), after a full-frame message of the first
-    frame, so the receiver locates there first. The time is the set's seconds: a
-    tempo change does not move it. Call again with another offset or rate to locate there. on=False stops the
-    quarter frames, which a receiver takes as a stop; the set's end does the same, and after it the call is refused
-    (nothing would go out). Another port: the old one stops, and the reply says so. offset_ms: as live_midi_out
-    (shared by the port). Timecode out and timecode in on one port is refused. With no port: what is sending
-    (live_status says it too)."""
+    """Send MIDI Time Code (MTC) from a running set to a port: the set's time from its start, so a DAW, an editor or a
+    tape machine that chases timecode follows the set's position; or stop it. Reach for it when the set leads and
+    another app takes its time from it: send timecode to my DAW or my video editor (for tempo and beats,
+    live_midi_clock; the other way round, live_midi_timecode_in).
+    Quarter frames go out four a frame, each when its time reaches the speakers (as live_midi_out's notes), after a
+    full-frame message of the first frame, so the receiver locates there first. The time is the set's seconds: a tempo
+    change does not move it. Call again with another offset or rate to locate there. The set's end stops it, and after
+    it the call is refused (nothing would go out). Another port: the old one stops, and the reply says so. Timecode out
+    and timecode in on one port is refused. With no port: what is sending (live_status says it too).
+
+    Args:
+        port: an output's name or a unique part of it (midi_ports); None reports what is sending.
+        on: True (default) sends; False stops the quarter frames, which a receiver takes as a stop.
+        rate: frames per second, as the receiver is set: 24, 25 (default), 29.97 (drop-frame, MTC's own code for it;
+            '30df' says the same) or 30; 29.97 non-drop is not yet.
+        offset: the timecode the set's start reads as, 'hh:mm:ss:ff' (e.g. '01:00:00:00') or seconds (default 0).
+        offset_ms: as live_midi_out's, -500 to 2000 ms, shared by the port.
+    """
     return _call(project, 'midi_timecode', port=port, on=on, rate=rate, offset=offset, offset_ms=offset_ms)
 
 
@@ -987,29 +1242,39 @@ def live_midi_timecode_in(project: str, source: str = None, on: bool = True, rat
                           offset_ms: float = None, bandwidth_hz: float = None, tempo_tol_bpm: float = None,
                           phase_tol_ms: float = None, max_bend_pct: float = None, step_beats: int = None,
                           dropout_ms: float = None) -> str:
-    """The set chases another app's MIDI Time Code (MTC) in: a video player, a DAW or a tape machine leads the
-    position, its play, stop and locate. Reach for it when the set should sync to video timecode, chase or follow
-    their timecode or SMPTE time, play when the video plays and stop when it stops (a tempo and beat to follow:
-    live_midi_clock_in; the set leading: live_midi_timecode). source: an input's name or a unique part of it
-    (midi_sources). MTC carries no tempo, so the set keeps its own (live_tempo works) and lays its bar lines on their
-    time: offset ('hh:mm:ss:ff' or seconds, default 0) is their bar 1, and their bars run from there at the set's
-    tempo. When their time runs (eight quarter frames in order, two frames after they start) the set goes silent
-    and comes in on the first of their bar lines it can reach (one to two bars; the news says "their 01:00:04:00 =
-    ismail bar 33"), then keeps its beats on theirs and follows their speed (a varispeed or a tape 1% fast) with
-    tempo changes as live_midi_clock_in makes them (phase_tol_ms 4, tempo_tol_bpm 0.25, max_bend_pct 3,
-    step_beats a bar, bandwidth_hz 0.5). No quarter frame for dropout_ms (250; under it the set plays through the
-    gap): their transport stopped, and the set is silent until their time runs again. A full-frame message (a
-    locate), a jump in their time, or a new rate relocks the same way; running backwards silences it. rate: 24,
-    25, 29.97 (drop-frame) or 30 to take only that rate (another is not followed, and the news says so); 'any'
-    (the default) takes what they send. An offset their rate has no label for (00:01:00:00 at drop-frame, frame 24
-    at 24 fps) is not followed: the news and live_status name the label that exists (pin rate= to have it checked
-    when given). A grid live_tempo moved holds through their stops, locates and relocks; a new offset or rate
-    starts it again from offset. A sender that holds quarter frames and lets them out at once plays through: their
-    numbering runs on, so it is no jump. offset_ms: positive lands ismail later, for an app whose sound is late.
-    With MIDI clock in on too, the clock leads (it carries the tempo) and timecode only reads their time. Call
-    again to change a setting; on=False lets go. With no source: the inputs and the chase; live_status shows their
-    time, the lock and the phase. Not yet: placing the set at their exact time (a live set cannot jump), their
-    tempo map, 29.97 non-drop."""
+    """Follow another app's MIDI Time Code (MTC) in: a video player, a DAW or a tape machine leads the running set's
+    position, its play, stop and locate. Reach for it when the set should sync to video timecode, chase or follow their
+    timecode or SMPTE time, play when the video plays and stop when it stops (a tempo and beat to follow:
+    live_midi_clock_in; the set leading: live_midi_timecode).
+    MTC carries no tempo, so the set keeps its own (live_tempo works) and lays its bar lines on their time: their bars
+    run from offset at the set's tempo. When their time runs (eight quarter frames in order, two frames after they
+    start) the set goes silent and comes in on the first of their bar lines it can reach (one to two bars; the news says
+    "their 01:00:04:00 = ismail bar 33"), then keeps its beats on theirs and follows their speed (a varispeed or a tape
+    1% fast) with tempo changes as live_midi_clock_in makes them. No quarter frame for dropout_ms (under it the set
+    plays through the gap): their transport stopped, and the set is silent until their time runs again. A full-frame
+    message (a locate), a jump in their time, or a new rate relocks the same way; running backwards silences it.
+    An offset their rate has no label for (00:01:00:00 at drop-frame, frame 24 at 24 fps) is not followed: the news and
+    live_status name the label that exists (pin rate= to have it checked when given). A grid live_tempo moved holds
+    through their stops, locates and relocks; a new offset or rate starts it again from offset. A sender that holds
+    quarter frames and lets them out at once plays through: their numbering runs on, so it is no jump. With MIDI clock
+    in on too, the clock leads (it carries the tempo) and timecode only reads their time. Call again to change a setting
+    (one left out keeps its value); with no source: the inputs and the chase; live_status shows their time, the lock and
+    the phase. Not yet: placing the set at their exact time (a live set cannot jump), their tempo map, 29.97 non-drop.
+
+    Args:
+        source: an input's name or a unique part of it (midi_sources); None reports the inputs and the chase.
+        on: True (default) follows; False lets go.
+        rate: 24, 25, 29.97 (drop-frame) or 30 to take only that rate (another is not followed, and the news says so);
+            'any' (the default) takes what they send.
+        offset: their time that is their bar 1, 'hh:mm:ss:ff' or seconds (default 0).
+        offset_ms: positive lands ismail later, for an app whose sound is late (-500 to 2000).
+        bandwidth_hz: the loop filter, 0.05 to 5 (default 0.5): lower is steadier, higher follows a speed change sooner.
+        tempo_tol_bpm: the smallest tempo difference the set changes for, 0.01 to 5 BPM (default 0.25).
+        phase_tol_ms: the largest beat offset left alone, 0.5 to 50 ms (default 4).
+        max_bend_pct: the most one step may bend the tempo, 0.5 to 25 % (default 3).
+        step_beats: beats between tempo changes, 1 to 64 (default one bar).
+        dropout_ms: ms with no quarter frame before their time counts as stopped, 100 to 5000 (default 250).
+    """
     return _call(project, 'midi_timecode_in', source=source, on=on, rate=rate, offset=offset, offset_ms=offset_ms,
                  bandwidth_hz=bandwidth_hz, tempo_tol_bpm=tempo_tol_bpm, phase_tol_ms=phase_tol_ms,
                  max_bend_pct=max_bend_pct, step_beats=step_beats, dropout_ms=dropout_ms)
@@ -1019,28 +1284,39 @@ def live_midi_timecode_in(project: str, source: str = None, on: bool = True, rat
 def live_link(project: str, on: bool = True, follow: bool = None, lead: bool = None, quantum: float = None,
               start_stop: bool = None, offset_ms: float = None, tempo_tol_bpm: float = None,
               phase_tol_ms: float = None, max_bend_pct: float = None, step_beats: int = None) -> str:
-    """The set joins an Ableton Link session: Ableton Live, Bitwig, a phone or tablet app, or any other Link app on
-    the same network or computer, all at one tempo and on one beat. Reach for it when the set should sync with Link,
-    play in time with Ableton Live over the network, jam with a Link app, or share its tempo with other apps
-    (MIDI cables and ports instead: live_midi_clock_in, live_midi_clock).
+    """Join, change or leave an Ableton Link session with a running set: Ableton Live, Bitwig, a phone or tablet app, or
+    any other Link app on the same network or computer, all at one tempo and on one beat. Reach for it when the set
+    should sync with Link, play in time with Ableton Live over the network, jam with a Link app, or share its tempo with
+    other apps (MIDI cables and ports instead: live_midi_clock_in, live_midi_clock).
     live_link(project) joins and follows: the session's tempo and beat phase lead the set. Their bar lines are where
-    Link's phase is 0 (quantum beats apart, the set's beats per bar by default). Joining waits 1 s for peers. Alone,
-    the session takes the set's beat and nothing is heard to change; with peers the set stays as it is when it
-    already plays on their beat and bar lines, else it goes silent and comes in on the session's next bar line it
-    can reach (one to two bars), then keeps its beats on theirs with tempo changes as
-    live_midi_clock_in makes them (phase_tol_ms 4, tempo_tol_bpm 0.25, max_bend_pct 3, step_beats a bar; offset_ms:
-    positive lands ismail later). A peer's tempo change is heard about 1.5 s later (the set's notes render again
-    from it); their beat jumping, or the set more than a beat off, relocks the same way. While it only follows,
-    live_tempo is refused. lead=True: live_tempo works and each change reaches the session when its bar is heard.
-    follow=False, lead=True: ismail is the session's clock: its tempo and bar lines go to the session at once (the
-    peers jump to them), a peer's tempo change is set back; a second leader that keeps putting its own back is not
-    fought (the news names live_link(follow=True) and live_link(lead=True)). start_stop=True: Link's start/stop sync; following, the
-    session's stop silences the set and its start brings it in on the next bar line; leading, joining starts the
-    session and leaving stops it. Call again to change a setting: it relocks only when it moves their bar lines
-    off the set's (the news says which); on=False leaves. live_status shows the peers, the
-    session's tempo and beat, the lock and the phase. Refused while MIDI clock in or timecode in is on (one leader).
-    Needs the aalink add-on (pip install "ismail[link]", or under uvx the line the error names; GPLv3+, while
-    ismail stays MIT): without it the call says what to install and installs nothing. Not yet: bridging clock in or timecode in into a Link session."""
+    Link's phase is 0 (quantum beats apart). Joining waits 1 s for peers. Alone, the session takes the set's beat and
+    nothing is heard to change; with peers the set stays as it is when it already plays on their beat and bar lines,
+    else it goes silent and comes in on the session's next bar line it can reach (one to two bars), then keeps its beats
+    on theirs with tempo changes as live_midi_clock_in makes them. A peer's tempo change is heard about 1.5 s later (the
+    set's notes render again from it); their beat jumping, or the set more than a beat off, relocks the same way. While
+    it only follows, live_tempo is refused. A second leader that keeps putting its own tempo back is not fought (the
+    news names live_link(follow=True) and live_link(lead=True)).
+    Call again to change a setting (one left out keeps its value): it relocks only when it moves their bar lines off the
+    set's (the news says which). live_status shows the peers, the session's tempo and beat, the lock and the phase.
+    Refused while MIDI clock in or timecode in is on (one leader). Needs the aalink add-on (pip install "ismail[link]",
+    or under uvx the line the error names; GPLv3+, while ismail stays MIT): without it the call says what to install and
+    installs nothing. Not yet: bridging clock in or timecode in into a Link session.
+
+    Args:
+        on: True (default) joins or stays; False leaves the session.
+        follow: True (on joining) lets the session's tempo and beat lead the set; False, with lead=True, makes ismail
+            the session's clock.
+        lead: True: live_tempo works and each change reaches the session when its bar is heard; with follow=False, the
+            set's tempo and bar lines go to the session at once and a peer's change is set back.
+        quantum: beats from one of the session's bar lines to the next, 1 to 64; default the set's beats per bar.
+        start_stop: True turns on Link's start/stop sync: following, the session's stop silences the set and its start
+            brings it in on the next bar line; leading, joining starts the session and leaving stops it.
+        offset_ms: positive lands ismail later, for an app whose sound is late (-500 to 2000).
+        tempo_tol_bpm: the smallest tempo difference the set changes for, 0.01 to 5 BPM (default 0.25).
+        phase_tol_ms: the largest beat offset left alone, 0.5 to 50 ms (default 4).
+        max_bend_pct: the most one step may bend the tempo, 0.5 to 25 % (default 3).
+        step_beats: beats between tempo changes, 1 to 64 (default one bar).
+    """
     return _call(project, 'link', on=on, follow=follow, lead=lead, quantum=quantum, start_stop=start_stop,
                  offset_ms=offset_ms, tempo_tol_bpm=tempo_tol_bpm, phase_tol_ms=phase_tol_ms,
                  max_bend_pct=max_bend_pct, step_beats=step_beats)
@@ -1050,46 +1326,60 @@ def live_link(project: str, on: bool = True, follow: bool = None, lead: bool = N
 def live_played(project: str, source: str = None, bars=8, fit: bool = False, from_bar: int = None, into: str = None,
                 bar: int = 1, mode: str = 'replace', placement: str = 'A', lanes=None, mpe=None,
                 raw: bool = False) -> str:
-    """What the person played on their keys, as notes text: 'bar | +beat | pitch | d= | v=' lines in this engine's
-    bars, the same notes format tracks take (note-offs held while the sustain pedal was down). bars: the last
-    `bars` bars that had keys, or [a, b] for those bars (ask the player which part; never guess). Per input
-    (source: one input). Read it to answer what they played or to quote a phrase back.
+    """Show what the person played on their keys in a running set as notes text, or write it into a song track (into=).
+    The lines: 'bar | +beat | pitch | d= | v=' in this engine's bars, the same notes format tracks take (note-offs held
+    while the sustain pedal was down). Read it to answer what they played or to quote a phrase back. Reach for it when
+    the person wants to know or keep what they played on their MIDI keyboard: record a take into a track of the song
+    (keep a take, the random rolls of its effects as played) instead of copying the lines into notes_write. live_record
+    keeps the set's audio instead, midi_read imports a MIDI file.
     Clock: each note is where it sounded against the beat the player heard (the press plus the keys' delay to the
     speakers, which the header names in ms), because a player by ear lines up what they hear with the kick.
-    To loop a take back, use fit=True rather than rounding the lines to the grid: it groups the hits (keys within
-    0.15 beat are one), fits a 16th grid with a free offset, says the offset, the rms error in ms, the drift per
-    bar and the rhythm's shape in 16ths (3-3-2), and prints the snapped notes twice as live_queue notes (beats from
-    the clip start, bar 1 = the take's first bar, or from_bar): A as played, B with the first hit on a downbeat.
-    Where the take sits against the kick is a musical choice the data cannot make: play both and let the player
-    pick by ear. When every key has the same velocity (a keyboard that sends one), the reply says so and suggests
-    an accent shape; the lines keep the velocity.
-    Recording into the song: into='<track>' writes the take into that track of the project in this folder (an
-    existing track: track_add first, with the sound to keep), one input at a time. Reach for it when the person
-    wants to record what they played on their MIDI keyboard into a track of the song (keep a take), instead of
-    copying the lines into notes_write. bar: where the take's first bar lands (from_bar picks which of the engine's
-    bars is that first bar; default the first bar with a note). mode='replace' clears the bars the take covers on
-    the track first, 'add' merges. Without fit it writes the take as it sounded: off the grid where it was played,
-    each note's velocity and length, the pedal's holds. With fit=True it writes the snapped notes, placement='A'
-    (as played, the default) or 'B' (the groups from beat 1) as the reply named them; ask the player first. The
-    reply says what was written, how to hear it, and undo() takes it back.
-    The played expression goes in too: the take's pitch bend, pressure and controllers (the key log keeps them,
-    whether or not the sound took them live) become the track's lanes (automation inst.lane.<name>) over the take,
-    by live_midi's map: bend <- pitch bend (+-2, or +-48 per note with MPE), vib <- cc:1 (0..50 cents), level <-
-    pressure (0..+6 dB), or the patch's own lanes= while the input is patched. lanes: the map as data, as live_midi
-    and midi_write take it ({lane: {'midi': 'bend' | 'pressure' | 'cc:<n>', 'range': [lo, hi]}}, any lane the
-    song's voice has, e.g. {'breath': {'midi': 'cc:2', 'range': [0, 1]}}; {lane: None} leaves one out), or
-    lanes=False for notes only. mpe: read each note's own channel, True or 'lower', 'upper' or False (default: as
-    the input is patched, else the MPE configuration the log holds). Poly pressure
-    goes onto the channel's pressure by the newest key held (a key that sends none is at 0), since a song's lanes
-    are per track. The lanes run to the take's last bar line, so a wheel let go after the last note springs back,
-    and a bend or pressure still off rest there goes back to rest on that line. They replace the track's points
-    over the take's bars, and on to the last point when a note is held past them; the song's own point on the bar
-    line after stays (mode='add' merges only notes). With fit they move with the notes.
-    MIDI effects: keys played through live_midi_fx come as the notes its chain made of them, as they sounded (its
-    random choices as rolled live, its note lengths), so a take written into a song plays what was heard and does
-    not roll the dice again. With live_arp on too, they are the notes the arp held, not its steps. raw=True gives the
-    keys pressed instead (for a track whose own track_midi_fx makes the notes); the reply says which it gave. Reach
-    for it when the person wants to keep a take of what the effects made live, its random rolls included."""
+    To loop a take back, use fit=True rather than rounding the lines to the grid: it groups the hits (keys within 0.15
+    beat are one), fits a 16th grid with a free offset, says the offset, the rms error in ms, the drift per bar and the
+    rhythm's shape in 16ths (3-3-2), and prints the snapped notes twice as live_queue notes (beats from the clip start,
+    bar 1 = the take's first bar, or from_bar): A as played, B with the first hit on a downbeat. Where the take sits
+    against the kick is a musical choice the data cannot make: play both and let the player pick by ear. When every key
+    has the same velocity (a keyboard that sends one), the reply says so and suggests an accent shape; the lines keep
+    the velocity.
+    Recording into the song: into= writes one input's take into an existing track of the project in this folder. Without
+    fit it writes the take as it sounded: off the grid where it was played, each note's velocity and length, the pedal's
+    holds. With fit=True it writes the snapped notes at placement. The reply says what was written, how to hear it, and
+    undo() takes it back.
+    The played expression goes in too: the take's pitch bend, pressure and controllers (the key log keeps them, whether
+    or not the sound took them live) become the track's lanes (automation inst.lane.<name>) over the take, by
+    live_midi's map: bend <- pitch bend (+-2, or +-48 per note with MPE), vib <- cc:1 (0..50 cents), level <- pressure
+    (0..+6 dB), or the patch's own lanes= while the input is patched. Poly pressure goes onto the channel's pressure by
+    the newest key held (a key that sends none is at 0), since a song's lanes are per track. The lanes run to the take's
+    last bar line, so a wheel let go after the last note springs back, and a bend or pressure still off rest there goes
+    back to rest on that line. They replace the track's points over the take's bars, and on to the last point when a
+    note is held past them; the song's own point on the bar line after stays (mode='add' merges only notes). With fit
+    they move with the notes.
+    MIDI effects: keys played through live_midi_fx come as the notes its chain made of them, as they sounded (its random
+    choices as rolled live, its note lengths), so a take written into a song plays what was heard and does not roll the
+    dice again. With live_arp on too, they are the notes the arp held, not its steps. The reply says whether it gave the
+    chain's notes or the keys.
+
+    Args:
+        source: one input (its name, a unique part, or its log's name, which reads after unplugging); default every
+            input (into= needs one when several played).
+        bars: the last `bars` bars that had keys (default 8), or [a, b] for those engine bars; ask the player which
+            part, never guess.
+        fit: True snaps the take to a 16th grid (above) and prints placements A and B as live_queue notes.
+        from_bar: with fit=True or into=, the engine bar that counts as the take's bar 1; default the first bar with a
+            note.
+        into: a track of the project in this folder to write the take into; it must exist (track_add first, with the
+            sound to keep). None only reads.
+        bar: with into=, the song bar the take's first bar lands on (default 1).
+        mode: with into=, 'replace' (default) clears the bars the take covers on the track first; 'add' merges.
+        placement: with into= and fit=True, 'A' (as played, the default) or 'B' (the groups from beat 1), as the reply
+            named them; ask the player first.
+        lanes: with into=, the expression map ({lane: {'midi': 'bend' | 'pressure' | 'cc:<n>', 'range': [lo, hi]}}, any
+            lane the song's voice has; {lane: None} leaves one out), or False for notes only.
+        mpe: with into=, read each note's own channel: True or 'lower', 'upper', or False; default as the input is
+            patched, else the MPE configuration the log holds.
+        raw: True gives the keys pressed instead of what live_midi_fx made of them (for a track whose own track_midi_fx
+            makes the notes).
+    """
     rw = {'raw': True} if raw else {}                # an older engine takes the rest
     if into is None:
         if bar != 1 or mode != 'replace' or str(placement).upper() != 'A' or lanes is not None or mpe is not None:
@@ -1177,18 +1467,23 @@ def _record(project, into, source, bars, fit, from_bar, bar, mode, placement, la
 
 @op()
 def live_keys_page(project: str, phone: bool = False, sender: str = None) -> str:
-    """Optional: an on-screen keyboard for someone with no MIDI instrument who wants to play a part (a jam, a lead
-    over the set). A real keyboard needs none of this (midi_sources, live_midi). The page plays straight into this
-    project's running engine as the input 'screen keys', with no virtual MIDI port: patch it like any input,
-    live_midi(source='screen keys', track=... or instrument=...), and live_played(source='screen keys') reads back
-    what they played. It has two to three octaves (two rows on a phone held upright), octave shift, a sustain
-    toggle, velocity from where the key is pressed (near the top is soft), multi-touch chords, the mouse, and the
-    computer keyboard (Z and Q rows, arrows for octave, Space for the pedal); it says whether it is connected and
-    what it plays. The reply gives the address on this computer (the engine serves it) and, while the phone server
-    runs, the phone's. phone=True also puts a panel on the phone page with a button that opens the keys (sender:
-    your name, as phone_panel_show takes it). The keys sound from this computer's speakers, not in the phone's
-    stream, and opening them leaves the phone page (its stream stops): for someone in the room. Tell the person
-    before their keys first sound."""
+    """Give the addresses of an on-screen keyboard that plays into a running set, for someone with no MIDI instrument
+    who wants to play a part (a jam, a lead over the set); optional. Reach for it when there is no keyboard to play. A
+    real keyboard needs none of this (midi_sources, live_midi). The page plays straight into this project's running
+    engine as the input 'screen keys', with no virtual MIDI port: patch it like any input, live_midi(source='screen
+    keys', track=... or instrument=...), and live_played(source='screen keys') reads back what they played.
+    It has two to three octaves (two rows on a phone held upright), octave shift, a sustain toggle, velocity from where
+    the key is pressed (near the top is soft), multi-touch chords, the mouse, and the computer keyboard (Z and Q rows,
+    arrows for octave, Space for the pedal); it says whether it is connected and what it plays. The reply gives the
+    address on this computer (the engine serves it) and, while the phone server runs, the phone's. The keys sound from
+    this computer's speakers, not in the phone's stream, and opening them leaves the phone page (its stream stops): for
+    someone in the room. Tell the person before their keys first sound.
+
+    Args:
+        phone: True also puts a panel on the phone page with a button that opens the keys (the phone server must run:
+            phone_start).
+        sender: your name on that panel, as phone_panel_show takes it.
+    """
     st = _call(project, 'keys')
     port = (_engine_record(project) or {}).get('port')
     L = [f"keys page here: http://127.0.0.1:{port}/keys (this computer's browser: mouse, touch screen or the "

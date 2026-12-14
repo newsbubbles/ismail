@@ -7,10 +7,10 @@ from .api import OpError, op, _load
 
 @op(mutates=True)
 def track_midi_fx(project: str, track: str, chain: list = None, off: bool = False, write: bool = False) -> str:
-    """MIDI effects on a track at render, Ableton's Chord, Scale, Pitch, Velocity, Note Length and Random as one
-    chain: the track's notes stay as written (notes_read shows them) and the render plays what the chain makes of
-    them. The same core as live_midi_fx: a key on a beat live makes what a note on that beat renders. chain: a list of
-    effects, applied in order to every note; a new chain replaces the old one. Effects:
+    """Set MIDI effects on one track at render, Ableton's Chord, Scale, Pitch, Velocity, Note Length and Random as
+    one chain: the track's notes stay as written (notes_read shows them) and the render plays what the chain makes
+    of them. With no arguments it only says what is on the track. The same core as live_midi_fx: a key on a beat
+    live makes what a note on that beat renders. Effects in the chain, applied in order to every note:
     {'type': 'chord', 'intervals': [0, 4, 7], 'velocity': 0.8} (each note plays these semitones from it, 0 = itself;
     velocity scales the added notes, or a list one per interval);
     {'type': 'scale', 'key': 'A', 'scale': 'minor', 'mode': 'nearest'} (notes off the scale move onto it: 'nearest',
@@ -24,11 +24,18 @@ def track_midi_fx(project: str, track: str, chain: list = None, off: bool = Fals
     {'type': 'random', 'chance': 0.5, 'choices': 2, 'interval': 12, 'sign': 'up', 'seed': 0} (with that chance a note
     moves by 1 to choices times interval semitones, 'up', 'down' or 'both'; key + scale makes the interval scale steps;
     the seed makes the render the same every time). Notes past 0..127 are dropped; a pitch made twice plays once.
-    With track_arp on the same track the chain runs first: the arp steps the notes it makes. No chain: says what is
-    on the track. write=True writes the processed notes into the track in place of the written ones and takes the
-    chain off: plain notes to edit (undo brings the written notes and the chain back). off=True takes the chain off
-    and keeps the notes as written. Reach for it when the person wants chords from single notes, a part forced into
-    a key, a range, a velocity shape, staccato or held notes, or random octave jumps, without rewriting the notes."""
+    With track_arp on the same track the chain runs first: the arp steps the notes it makes. Reach for it when the
+    person wants chords from single notes, a part forced into a key, a range, a velocity shape, staccato or held
+    notes, or random octave jumps, without rewriting the notes; notes_transform rewrites the notes themselves.
+
+    Args:
+        track: the track whose notes the chain plays.
+        chain: a list of effect dicts (above), applied in order; a new chain replaces the old one. Default none:
+            say what is on the track.
+        off: True takes the chain off and keeps the notes as written.
+        write: True writes the processed notes into the track in place of the written ones and takes the chain
+            off: plain notes to edit (undo brings the written notes and the chain back).
+    """
     P = _load(project)
     tr = P.track(track)
     bpb = P.bpb

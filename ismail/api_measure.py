@@ -32,10 +32,14 @@ def _db(x):
 
 @op(mutates=True)
 def ref_retune(project: str, cents: float = None) -> str:
-    """Retune the reference (and its stems) onto A440 for analysis: measures the offset (or takes `cents`), writes
+    """Shift the reference (and its stems) onto A440 for analysis: measures the offset (or takes `cents`), writes
     pitch-shifted copies next to the originals and points the project at them. A record tens of cents off (a sped-up
     sample) makes every note read as a pair of semitones in the pitch, chord, key and transcription tools; timing is
-    unchanged. analyze_grid prints the offset and says when to run this. The originals stay in reference.original."""
+    unchanged. analyze_grid prints the offset and says when to run this. The originals stay in reference.original.
+
+    Args:
+        cents: the reference's offset from A440 in cents (+ = sharp); default measured. Under 3 c does nothing.
+    """
     import librosa
     P = _load(project)
     ref = P.d.get('reference') or {}
@@ -84,16 +88,23 @@ DRIFT_PCT = 3.0          # analyze_swing says so when the 8-beat tempo spread is
 @op()
 def analyze_swing(project: str, source: str = None, follow: bool = False, band_hz: list = None,
                   threshold: float = 0.35) -> str:
-    """How late the swung hi-hats land, in beats and ms (16ths: the 'a' against the 'and'; 8ths: the 'and' against
-    the beat). Default source: the reference drum stem if there is one, else the reference/render. Use it on a
-    reference before writing swung notes, and on 'track:<hats>' to check yours. Straight = 0.
-    follow=True reads a record that drifts (played without a click): a beat line follows the thumb, bass or kick
-    (55-190 Hz) from the project tempo, every 16th step is read on it in band_hz ([lo, hi] Hz, default
-    [1500, 6000] for finger plucks; [6000, 16000] for hats), and it prints the hits, accents and median offset per
-    step against the plucks on the beats, and the most-played 16-step strings with the timing inside them. A step
-    counts as a pluck when its peak is over `threshold` x the 95th percentile peak (raise it, e.g. 0.5, when a
-    dense stem reads X on every step). Without follow, a line says when the beat drifts more than 3% and the
-    fixed grid smears the offsets."""
+    """Measure how late the swung hi-hats land, in beats and ms (16ths: the 'a' against the 'and'; 8ths: the 'and'
+    against the beat). Reads only. Use it on a reference before writing swung notes, and on 'track:<hats>' to check
+    yours. Straight = 0. Without follow, a line says when the beat drifts more than 3% and the fixed grid smears
+    the offsets. follow=True reads a record that drifts (played without a click): a beat line follows the thumb,
+    bass or kick (55-190 Hz) from the project tempo, every 16th step is read on it in band_hz, and it prints the
+    hits, accents and median offset per step against the plucks on the beats, and the most-played 16-step strings
+    with the timing inside them.
+
+    Args:
+        source: audio to read: render, ref, ref:<stem>, track:<name>, sound:<name> or a file path; default the
+            reference drum stem if there is one, else the reference, else your render.
+        follow: True follows a drifting beat (see above); needs 12+ beats near the project tempo.
+        band_hz: with follow, [lo, hi] Hz read per step; default [1500, 6000] for finger plucks, [6000, 16000]
+            for hats.
+        threshold: with follow, a step counts as a pluck when its peak is over this x the 95th percentile peak
+            (raise it, e.g. 0.5, when a dense stem reads X on every step).
+    """
     P = _load(project)
     if source is None:
         ref = P.d.get('reference') or {}
@@ -136,13 +147,20 @@ def _nmf(V, k, iters=300, seed=0):
 
 @op()
 def analyze_kit(project: str, source: str = 'ref:drums', bars: list = None, k: int = 6, cycle: int = 2) -> str:
-    """Discover the pieces of a drum kit: NMF splits the drum source into k components (each a spectrum + when it
+    """Find the pieces of a drum kit: NMF splits the drum source into k components (each a spectrum + when it
     hits), prints each one's pitch region, share of energy and hit pattern per 16th folded over a `cycle`-bar loop,
     and writes each component's audio to <project>/analysis/kit/comp_<n>.wav (use it as a sound_import /
     instrument_fit target, never in the render). analyze_drums shows 3 band lanes and hides pieces: on a G-funk
-    record this found 6 (punch kick apart from the 808, ghost snares). Raise k until new components are only
-    fragments (< 2% energy, or a copy of another's pattern). Reach for it when a snare, kick or hat sounds dated,
-    generic or not the genre's: the reference's own pieces, each as a clean target."""
+    record this found 6 (punch kick apart from the 808, ghost snares). Reach for it when a snare, kick or hat sounds
+    dated, generic or not the genre's: the reference's own pieces, each as a clean target.
+
+    Args:
+        source: drum audio to split: ref:<stem>, render, track:<name>, sound:<name> or a file path.
+        bars: [a, b] inclusive song bars; default from the first bar to the end.
+        k: how many components. Raise it until new ones are only fragments (< 2% energy, or a copy of another's
+            pattern).
+        cycle: bars the hit pattern is folded over; the range needs 2+ repetitions of it.
+    """
     import librosa
     P = _load(project)
     path, g = P.source(source, bars)
@@ -213,12 +231,22 @@ def analyze_kit(project: str, source: str = 'ref:drums', bars: list = None, k: i
 @op()
 def analyze_contour(project: str, source: str = 'ref:other', bars: list = None, hop_ms: float = 10.0,
                     fmin: str = 'C1', fmax: str = 'C7', start: int = 0, max_rows: int = 200) -> str:
-    """Pitch contour of a monophonic line: one row per hop_ms frame with time, bar, beat, f0 in Hz, the pitch as
-    a float MIDI number, the nearest note and its cents offset, and pYIN's voicing probability ('-' = unvoiced).
-    For slides, vibrato, ornaments and intonation (maqam steps a quarter tone apart) inside or between notes; for a
-    pitch per note use analyze_melody(cents=True). Output is one window of at most max_rows frames (cap 1000) from
-    frame `start`; the last line names the start of the next window. bars up to 64; only the window is analysed.
-    Narrow fmin/fmax around the line when a backing or an octave error pulls the reading."""
+    """Trace the pitch contour of a monophonic line: one row per hop_ms frame with time, bar, beat, f0 in Hz, the
+    pitch as a float MIDI number, the nearest note and its cents offset, and pYIN's voicing probability ('-' =
+    unvoiced). For slides, vibrato, ornaments and intonation (maqam steps a quarter tone apart) inside or between
+    notes; for a pitch per note use analyze_melody(cents=True). Output is one window of frames; the last line names
+    the start of the next window. Only the window is analysed.
+
+    Args:
+        source: audio to read: render, ref, ref:<stem>, track:<name>, sound:<name> or a file path.
+        bars: [a, b] inclusive song bars, up to 64; default the first 64.
+        hop_ms: milliseconds per frame (row).
+        fmin: lowest pitch searched, e.g. 'C1'. Narrow fmin/fmax around the line when a backing or an octave
+            error pulls the reading.
+        fmax: highest pitch searched, e.g. 'C7'.
+        start: first frame of the window to show (0-based); page with the value the last line names.
+        max_rows: frames per window, at most 1000.
+    """
     P = _load(project)
     try:
         return A.pitch_contour(*P.source(source, bars), bars, hop_ms, fmin, fmax, start, max_rows)[1]
@@ -228,14 +256,21 @@ def analyze_contour(project: str, source: str = 'ref:other', bars: list = None, 
 
 @op()
 def analyze_sections(project: str, source: str = 'render', sections: dict = None, block: int = 4) -> str:
-    """Loudness per section: rms, peak, loudest and quietest 400 ms, and the song's dynamic range. sections =
-    {"intro": [1, 4], "climax": [25, 28], ...} (bars inclusive); omitted = blocks of `block` bars. Flags the
-    section right before the loudest when it is 2 dB or more quieter on average but peaks within 3 dB of it (a build
-    as loud as its climax: the climax will not arrive, and this only showed up here) and sections so quiet they vanish at normal volume.
-    A relative path is looked up in the working directory first, then in the project. With stems (the render's,
-    from render(stems=True), or the reference's after separate) a last block names the loudest one or two parts
-    per section and their rms against the mix's: for a render, the tracks routed to the master and each bus (a
-    track on a bus counts inside it), so a part straight to master that carries a build the bus pulled down shows."""
+    """Measure loudness per section of one source: rms, peak, loudest and quietest 400 ms, and the song's dynamic
+    range. Reads only. Flags the section right before the loudest when it is 2 dB or more quieter on average but
+    peaks within 3 dB of it (a build as loud as its climax: the climax will not arrive, and this only showed up
+    here) and sections so quiet they vanish at normal volume. With stems (the render's, from render(stems=True), or
+    the reference's after separate) a last block names the loudest one or two parts per section and their rms
+    against the mix's: for a render, the tracks routed to the master and each bus (a track on a bus counts inside
+    it), so a part straight to master that carries a build the bus pulled down shows.
+
+    Args:
+        source: audio to read: render, ref, ref:<stem>, track:<name>, sound:<name> or a file path. A relative
+            path is looked up in the working directory first, then in the project.
+        sections: {"intro": [1, 4], "climax": [25, 28], ...} in song bars, inclusive; default blocks of `block`
+            bars.
+        block: bars per block when sections is omitted.
+    """
     P = _load(project)
     label = source = P.auto_source(source)
     source = _cwd_first(P, source)
@@ -365,10 +400,15 @@ def _loudest_parts(P, source, path, g, rows):
 def levels_from_ref(project: str, bars: list = None, apply: bool = False) -> str:
     """Set faders from the reference's stem balance instead of by feel: for every stem in the stem map, compares
     its level against the sum of the mapped stems in the reference (demucs stems) and in your render (track stems),
-    and proposes a fader change per track (the same change for every track of one stem). apply=True writes them.
-    Needs stem_map_set, separate(source='ref') and render(stems=True) over the same bars. Re-render and re-check
-    after applying: compressors and the limiter move levels again. Reach for it when a part sounds too loud or too quiet,
-    or render(stems=True)'s balance lines name a stem and a stretch (bars=[a, b] for that stretch)."""
+    and proposes a fader change per track (the same change for every track of one stem). Changes faders only with
+    apply=True. Needs stem_map_set, separate(source='ref') and render(stems=True) over the same bars. Re-render and
+    re-check after applying: compressors and the limiter move levels again. Reach for it when a part sounds too
+    loud or too quiet, or render(stems=True)'s balance lines name a stem and a stretch.
+
+    Args:
+        bars: [a, b] inclusive song bars to compare (the stretch the balance lines name); default the whole song.
+        apply: True writes the fader changes; False only reports them.
+    """
     P = _load(project)
     sm = P.d.get('stem_map') or {}
     if not sm:
@@ -571,21 +611,16 @@ def analyze_tuning(project: str, source: str = 'render', stems: list = None, tol
                    bars: list = None, key: str = None, tuning_cents: float = None, skip_ms: float = 100.0,
                    worst: int = 5) -> str:
     """Check every part of a render against the song's tuning grid (12-TET) and key, and flag notes more than
-    tol_cents off (ledger:M231). A pitched part off the grid goes unnoticed until someone hears it: drums measured
-    from records keep the records' tuning (a tumba a quarter tone sharp). Run it after the first render of a song
-    with pitched percussion or a voice playing in a new register, and before any exam.
-    Reads: source='render' (default) every track stem of the last render(stems=True); 'ref' the reference's stems;
-    'track:<name>', 'ref:<stem>', 'sound:<name>' or a file path one part; 'render:mix' / 'ref:mix' a whole mix as one
-    part. stems=[names] keeps some parts; bars=[a, b] (inclusive) cuts the range.
-    Per note: the steady pitch from skip_ms (100) after its onset (plucks start sharp for ~90 ms, a drum's strike is
+    tol_cents off (ledger:M231). Reads only. A pitched part off the grid goes unnoticed until someone hears it:
+    drums measured from records keep the records' tuning (a tumba a quarter tone sharp). Run it after the first
+    render of a song with pitched percussion or a voice playing in a new register, and before any exam.
+    Per note: the steady pitch from skip_ms after its onset (plucks start sharp for ~90 ms, a drum's strike is
     noise), read from spectral lines, so a chord reads one pitch per note and a drum its sustained mode; gliding
-    notes and noise are counted, not read. skip_ms is the longest skip: a note shorter than skip_ms / 0.3 (a fast
-    run: a 16th at 104 bpm is ~144 ms) is read from 0.3 of its length, so a picado scale is read, not skipped. The
-    attack is read too (30-80 ms after the onset, less on a short note); a note too short for a steady part is read
-    from its attack on and marked 'attack only' (it still counts against the grid), and one too short to resolve
-    its pitch (under 4 periods of it) is counted, not read. Grid: A4 = 440 Hz moved by tuning_cents; by default 0
-    for renders, and for a reference ref_retune has not moved, its own measured tuning. key ('A minor', 'D dorian'; default the
-    project's or the sketch's) lists out-of-key pitches as information (they can be intended).
+    notes and noise are counted, not read. A note shorter than skip_ms / 0.3 (a fast run: a 16th at 104 bpm is
+    ~144 ms) is read from 0.3 of its length, so a picado scale is read, not skipped. The attack is read too (30-80
+    ms after the onset, less on a short note); a note too short for a steady part is read from its attack on and
+    marked 'attack only' (it still counts against the grid), and one too short to resolve its pitch (under 4
+    periods of it) is counted, not read. Out-of-key pitches are listed as information (they can be intended).
     Returns a table per part (pitched notes, median cents off the grid, spread = middle half, count beyond
     tol_cents, attack = median cents of the attack over the steady pitch), up to `worst` worst notes per part
     (seconds in the file, bar and beat, note, cents, Hz), and one verdict per part: in tune; the whole part off
@@ -594,7 +629,21 @@ def analyze_tuning(project: str, source: str = 'render', stems: list = None, tol
     verdict adds "attacks start N c sharp: shorten the voice's pitch glide" (in fast runs that attack is what is
     heard). A part with no steady pitch (hats, noise, a sliding vocal) says so and is skipped, never flagged.
     Errors: nothing rendered or no stems -> render(stems=True) first; no reference stems -> separate(source='ref');
-    an unknown part in stems= -> the reply lists the parts."""
+    an unknown part in stems= -> the reply lists the parts.
+
+    Args:
+        source: 'render' every track stem of the last render(stems=True); 'ref' the reference's stems;
+            'track:<name>', 'ref:<stem>', 'sound:<name>' or a file path one part; 'render:mix' / 'ref:mix' a mix.
+        stems: part names to keep (track or stem names); default every part.
+        tol_cents: flag notes more than this many cents off the grid, 1 to 49.
+        bars: [a, b] inclusive song bars; default the whole source.
+        key: the key to list out-of-key pitches against ('A minor', 'D dorian'); default the project's or the
+            sketch's, else none.
+        tuning_cents: the grid's A4 offset from 440 Hz in cents; default 0 for renders, and for a reference
+            ref_retune has not moved, its own measured tuning.
+        skip_ms: the longest skip after an onset before the steady pitch is read, 0 to 1000 ms.
+        worst: how many of the worst notes to list per part.
+    """
     if not 0 < tol_cents < 50:
         raise OpError(f"tol_cents={tol_cents}: give 1-49 cents (15 is the usual line; wider is heard as out of tune)")
     if not 0 <= skip_ms <= 1000:
@@ -710,14 +759,18 @@ def voice_over_rest(voice, parts, sr, hop_s=0.02, gate_db=-30.0):
 
 @op()
 def analyze_voice_heard(project: str, voice: str, bars: list = None) -> str:
-    """Is the voice heard over the mix? Reach for it when a spoken or sung line may be buried (a narrator under a
-    drop, a vocal fighting a lead), before asking the person whether they can make out the words. Reads the last
-    render(stems=True): `voice` is the voice's track stem, the rest is the sum of the other track stems that go to
-    the master plus the bus stems (a bus the voice goes through counts without the voice). bars=[a, b] (inclusive)
-    cuts the range. Per band (300-1000 body, 1-2k words, 2-4k consonants, 4-8k air): the voice over the rest in dB
-    over the 20 ms frames where the voice speaks (within 30 dB of its loudest), and the loudest other part there.
-    Ends in a one-line verdict naming the band that masks it most. No transcription (no speech server is assumed).
-    Built in a song and proven there."""
+    """Check whether a voice is heard over the mix. Reach for it when a spoken or sung line may be buried (a
+    narrator under a drop, a vocal fighting a lead), before asking the person whether they can make out the words.
+    Reads the last render(stems=True) and changes nothing: the rest is the sum of the other track stems that go to
+    the master plus the bus stems (a bus the voice goes through counts without the voice). Per band (300-1000
+    body, 1-2k words, 2-4k consonants, 4-8k air): the voice over the rest in dB over the 20 ms frames where the
+    voice speaks (within 30 dB of its loudest), and the loudest other part there. Ends in a one-line verdict naming
+    the band that masks it most. No transcription (no speech server is assumed). Built in a song and proven there.
+
+    Args:
+        voice: the voice's track (its rendered stem is read).
+        bars: [a, b] inclusive song bars; default the whole render.
+    """
     P = _load(project)
     tracks = P.d['tracks']
     if voice not in tracks:

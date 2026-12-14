@@ -13,16 +13,16 @@ OWNED = sorted(n for n in OPS if '/stage/' not in inspect.getsourcefile(inspect.
 
 # the imperative verbs an op's description may open with; a new verb is added here, a noun or an article never is
 VERBS = set('''
-add adjust align analyze answer apply arm ask assign attach audition automate bake balance bounce build buzz call
-cancel change check clear close compare compress connect copy count create cue cut delete describe detect diff draw
-duck edit end estimate explain export extract feed fetch find fit fix follow freeze get give grant group guard hand
-hear help hold import inspect install join keep label launch learn link list listen load lock log look loop make map
-mark master measure merge mix model move mute name note open pan paste pause pick pin place plan play post preview
-print pull put queue read record release remove rename render repeat replace report request reset restore resume
-return roll route run save say scale score search seed select send separate set shift show sketch slice solo speak
-split start step stop store stream suggest summarize swap switch sync synthesize take tell test tie time trace
-transcribe transform transpose trim tune turn undo unpin update upload use verify view vibrate wait warn watch write
-zoom
+add adjust align analyze answer apply arm arpeggiate ask assign attach audition automate bake balance bounce build
+buzz call cancel change check claim clear close compare compress connect copy count create cue cut delete describe
+detect diff draw duck edit end estimate explain export extract feed fetch find fit fix follow freeze get give grant
+group guard hand hear help hold import inspect install join keep label launch learn link list listen load lock log
+look loop make map mark master measure merge mix model move mute name note offer open pan paste pause pick pin
+place plan play post preview print pull put queue read record release remove rename render repeat replace report
+request reset restart restore resume return roll route run save say scale score search seed select send separate
+set shift show sketch slice solo speak split start step stop store stream suggest summarize swap switch sync
+synthesize take tell test tie time trace transcribe transform transpose trim tune turn undo unpin update upload use
+verify vibrate view wait warn watch write zoom
 '''.split())
 
 
