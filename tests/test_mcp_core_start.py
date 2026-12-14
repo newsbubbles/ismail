@@ -26,7 +26,9 @@ def test_core_holds_discovery_and_real_ops():
 def test_a_session_starts_with_the_core_tools_and_every_name_in_the_instructions():
     async def go():
         async with Client(_core()) as c:
-            return {t.name for t in await c.list_tools()}, c.initialize_result.instructions
+            # fastmcp 4 has Client.instructions; 3 has them only on the initialize result
+            return {t.name for t in await c.list_tools()}, getattr(c, 'instructions', None) or \
+                c.initialize_result.instructions
     from ismail.guide import GUIDE
     from ismail.mcp_server import HEAD_MAX
     tools, text = _run(go())
@@ -42,15 +44,16 @@ def test_a_session_starts_with_the_core_tools_and_every_name_in_the_instructions
     assert text.endswith(GUIDE) and text.index('\n\n' + GUIDE) < HEAD_MAX
 
 
-def test_ops_find_loads_what_it_lists_into_that_session_only():
-    srv = _core()
-
+def test_ops_find_loads_what_it_lists_into_that_client_only():
+    # each stdio client starts its own server, so another client is another server here. (Two clients on one
+    # in-memory server are two sessions on fastmcp 3, but one scope on fastmcp 4, whose stdio and in-memory
+    # transports serve a single client; .github/scripts/mcp_handshake.py checks the stdio path itself.)
     async def go():
-        async with Client(srv) as a, Client(srv) as b:
+        async with Client(_core()) as a, Client(_core()) as b:
             out = (await a.call_tool('ops_find', {'need': 'queue a loop live'})).content[0].text
             seen_a = {t.name for t in await a.list_tools()}
             seen_b = {t.name for t in await b.list_tools()}
-            with pytest.raises(Exception, match='Unknown tool'):
+            with pytest.raises(Exception, match='[Uu]nknown tool'):
                 await b.call_tool('live_queue', {'project': 'x'})
             return out, seen_a, seen_b
     out, seen_a, seen_b = _run(go())
