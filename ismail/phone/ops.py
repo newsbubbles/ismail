@@ -853,6 +853,13 @@ def phone_buzz(pattern: list = None) -> str:
 
 @op()
 def phone_route(inbox: str = None) -> str:
-    """Also write what the person sends to this file (a song's notes/phone_inbox.jsonl); none: back to the playing
-    engine's project. The route stays across a server restart."""
+    """Copy what the person sends from the phone (taps, voice notes, answers) to one more inbox file, besides the
+    playing engine's own, for the whole phone server, not per song. Reach for it when you work on a song that is
+    not the one playing, so its notes land in that song; phone_start(inbox=) does the same at start, phone_status
+    shows the route now, and phone_listen and phone_watch read the inbox. The route stays across a server restart.
+
+    Args:
+        inbox: the file to copy to, a song's notes/phone_inbox.jsonl; None ends the copy (only the playing
+            engine's project gets it).
+    """
     return _call('route', inbox=inbox)

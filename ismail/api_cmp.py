@@ -440,7 +440,15 @@ def cmp_summary(project: str, id: str = None) -> str:
 
 @op()
 def cmp_sections(project: str, stem: str = 'mix', id: str = None) -> str:
-    """Metrics per reference section for one stem."""
+    """Show one stem's comparison metrics per section of the reference (intro, drop, ...), one row each, with your
+    level against the reference's. Reach for it when cmp_summary says a stem is off and you want to know which
+    section; cmp_bars narrows that to single bars, cmp_worst ranks the worst bars, cmp_zoom shows the 16th steps of a
+    bar. Reads a stored comparison (cmp_run makes one) and changes nothing.
+
+    Args:
+        stem: the stem to show: 'mix', or a stem the comparison holds (drums, bass, other, vocals).
+        id: a stored comparison's id (cmp_list lists them); default the latest.
+    """
     from . import cmp as C
     rep, _, _ = _rep(_load(project), id, stem)
     return C.view_sections(rep, stem)

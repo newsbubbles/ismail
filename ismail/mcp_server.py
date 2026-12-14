@@ -20,6 +20,7 @@ import argparse
 import inspect
 import os
 import sys
+from typing import Annotated
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 os.environ.setdefault('PYTHONWARNINGS', 'ignore')
@@ -29,11 +30,12 @@ warnings.filterwarnings('ignore')
 
 from fastmcp import FastMCP  # noqa: E402
 from fastmcp.exceptions import ToolError  # noqa: E402
+from pydantic import Field  # noqa: E402
 
 from ismail.api import OPS, OpError  # noqa: E402
 from ismail.api_ops import CATEGORIES, DISCOVERY, ROLES, ops_for, serve_only  # noqa: E402
 from ismail.guide import GUIDE  # noqa: E402
-from ismail import settings  # noqa: E402
+from ismail import settings, tooldocs  # noqa: E402
 
 
 def _version():
@@ -57,10 +59,14 @@ def _wrap(name, fn):
         except TypeError as e:
             raise ToolError(f"bad arguments for {name}: {e}. Signature: {name}{inspect.signature(fn)}")
     tool.__name__ = name
-    tool.__doc__ = inspect.getdoc(fn)
-    tool.__signature__ = inspect.signature(fn)
-    tool.__annotations__ = {k: (v.annotation if v.annotation is not inspect.Parameter.empty else object)
-                            for k, v in inspect.signature(fn).parameters.items()}
+    tool.__doc__ = tooldocs.split(fn)[0]
+    sig = inspect.signature(fn)
+    ps = []
+    for p, desc in zip(sig.parameters.values(), tooldocs.params(fn).values()):
+        ann = p.annotation if p.annotation is not inspect.Parameter.empty else object
+        ps.append(p.replace(annotation=Annotated[ann, Field(description=desc)] if desc else ann))
+    tool.__signature__ = sig.replace(parameters=ps)
+    tool.__annotations__ = {p.name: p.annotation for p in ps}
     tool.__annotations__['return'] = str
     return tool
 
