@@ -112,8 +112,9 @@ def render_stems(P, mode):
 @op()
 def analyze_structure(project: str, source: str = None, stems: bool = True) -> str:
     """Show the macro view of one whole song: arrangement map (bands + stems, one char per bar), sections lettered
-    by similar material, repeats, loop length. Reads one side only and changes nothing; cmp_arrangement sets your
-    map against the reference's from a stored comparison.
+    by similar material, repeats, loop length. Reads one side only and changes nothing in the project (source='render'
+    with a stem map rewrites the stem group wavs in renders/groups/); cmp_arrangement sets your map against the
+    reference's from a stored comparison.
 
     Args:
         source: 'ref' (the reference and its stems), 'render' (your mix and stem groups) or any audio source (mix

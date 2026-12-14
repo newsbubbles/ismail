@@ -189,7 +189,8 @@ def phone_restart(why: str = 'updating', when_idle: bool = False) -> str:
 
 @op()
 def phone_status() -> str:
-    """Show the phone server's state, read only: who is listening, the bar they hear and how far behind the room,
+    """Show the phone server's state (it only reads, except that a watcher alarm already due may post a few seconds
+    early): who is listening, the bar they hear and how far behind the room,
     the engine, the inbox, voice notes waiting for transcription, and what the page shows. Also: the open panels
     (id, sender, priority, kind), the panel the page shows now and since when, "exam in progress: <panel> for
     <sender> since <UTC time>" or "none", and the last inbox line number (the `since` for phone_listen).
@@ -242,7 +243,8 @@ def phone_claim(n: int, by: str, why: str = None) -> str:
 
 @op()
 def phone_presence(minutes: float = 60) -> str:
-    """Show who is here on the phone server, both sides, many to many, read only. Agents: every agent that called the
+    """Show who is here on the phone server, both sides, many to many (it only reads, except that a watcher alarm
+    already due may post a few seconds early). Agents: every agent that called the
     phone server in the last 90 s, and whether its phone_watch is waiting now (watching) or it is busy between wakes.
     The person's devices: each page (phone, computer, tablet, Quest) with its browser, open or asleep, last seen, and
     whether it is on the stream. Then the person's untagged notes nobody has claimed (LEAD marks one past 3 minutes:
