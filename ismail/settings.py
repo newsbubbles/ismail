@@ -185,6 +185,10 @@ SETTINGS = [
     Setting('mcp.shelves', 'ISMAIL_MCP_SHELVES', 'list', list,
             'serve only these shelves\' tools (live, stream, phone, ...); --shelves wins', 'mcp',
             live=False, when=RESTART, choices=lambda: [c[0] for c in _api_ops().CATEGORIES]),
+    Setting('mcp.tools', 'ISMAIL_MCP_TOOLS', 'str', 'core',
+            'the tools a session starts with when no roles or shelves are set: core (about 30; ops_find loads the '
+            'rest as it finds them, and every name is in the server instructions) or all; --tools wins', 'mcp',
+            live=False, when=RESTART, choices=('core', 'all')),
     Setting('mcp.max_tools', 'ISMAIL_MCP_MAX_TOOLS', 'int', None,
             'refuse to start the MCP server when it would serve more tools than this; --max-tools wins', 'mcp',
             live=False, when=RESTART, default_doc='no cap', lo=1, hi=100000),
@@ -337,7 +341,8 @@ def what_it_takes(s):
         return 'a list of names' + (f" from: {', '.join(c)}" if c else '')
     if s.type == 'url':
         return 'an http:// or https:// address'
-    return 'text'
+    c = _choices(s)
+    return f"one of: {', '.join(c)}" if c else 'text'
 
 
 def coerce(s, value, from_env=False):
@@ -355,6 +360,9 @@ def coerce(s, value, from_env=False):
         if t == 'path':
             return os.path.expanduser(v)
         if t == 'url' and not v.startswith(('http://', 'https://')):
+            raise bad
+        c = _choices(s)
+        if t == 'str' and c is not None and v not in c:
             raise bad
         return v
     if t in ('paths', 'list'):

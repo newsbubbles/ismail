@@ -12,6 +12,10 @@ roles are api_ops.CATEGORIES and ROLES):
   python -m ismail.mcp_server --roles dj,mc            or  --shelves live,stream,phone
   python -m ismail.mcp_server --list-roles             each role's and shelf's tool count, without starting
   python -m ismail.mcp_server --roles dj --max-tools 128   refuses to start when the set is bigger
+With no roles or shelves, a session starts with the core tools (api_ops.CORE, about 30) and every op's name in the
+server instructions; ops_find loads the ops it lists into that session (MCP list_changed), and ops_call calls any
+op by name for a client that does not reload its list. --tools all (setting mcp.tools) lists every op at start:
+  python -m ismail.mcp_server --tools all
 The settings mcp.roles, mcp.shelves and mcp.max_tools (config_set, then restart the server) do the same for a
 harness that can't pass arguments; an argument wins over its setting (their old variables ISMAIL_MCP_ROLES,
 ISMAIL_MCP_SHELVES and ISMAIL_MCP_MAX_TOOLS still work).
@@ -28,13 +32,13 @@ os.environ.setdefault('PYTHONWARNINGS', 'ignore')
 import warnings  # noqa: E402
 warnings.filterwarnings('ignore')
 
-from fastmcp import FastMCP  # noqa: E402
+from fastmcp import Context, FastMCP  # noqa: E402
 from fastmcp.exceptions import ToolError  # noqa: E402
 from mcp.types import ToolAnnotations  # noqa: E402
 from pydantic import Field  # noqa: E402
 
 from ismail.api import OPS, OpError  # noqa: E402
-from ismail.api_ops import CATEGORIES, DISCOVERY, ROLES, ops_for, serve_only  # noqa: E402
+from ismail.api_ops import CATEGORIES, CORE, DISCOVERY, ROLES, category_of, find, ops_for, serve_only  # noqa: E402
 from ismail.guide import GUIDE  # noqa: E402
 from ismail import settings, tooldocs  # noqa: E402
 
@@ -72,11 +76,69 @@ def _wrap(name, fn):
     return tool
 
 
-def build(names=None):
-    """A server with these ops as its tools, in OPS order as given (None: every op)."""
-    server = FastMCP('ismail', instructions=GUIDE, version=_version())
-    for name in (OPS if names is None else names):
-        server.tool(_wrap(name, OPS[name]), name=name, annotations=ToolAnnotations(**tooldocs.hints(name)))
+def _finder(hidden):
+    """ops_find for a server that starts with the core tools: the same reply, and the ops it lists that start hidden
+    are loaded into this session's tool list (the client hears list_changed; other sessions keep theirs)."""
+    tool = _wrap('ops_find', OPS['ops_find'])
+
+    async def finder(**kw):
+        ctx = kw.pop('ctx')
+        try:
+            text, names = find(**kw)
+        except (OpError, ValueError) as e:
+            raise ToolError(str(e))
+        new = [x for x in names if x in hidden]
+        if new:
+            await ctx.enable_components(names=set(new), components={'tool'})
+            text += (f"\nin your tool list now: {', '.join(new)} (if your client does not show them, call any of them "
+                     "with ops_call(op, args))")
+        return text
+    finder.__name__, finder.__doc__ = tool.__name__, tool.__doc__
+    sig = tool.__signature__
+    finder.__signature__ = sig.replace(parameters=list(sig.parameters.values()) + [
+        inspect.Parameter('ctx', inspect.Parameter.KEYWORD_ONLY, annotation=Context)])
+    finder.__annotations__ = {**tool.__annotations__, 'ctx': Context}
+    return finder
+
+
+HEAD_MAX = 4096   # Claude Code reads only this much of a server's instructions; the guide follows the head
+
+
+def _grouped(names):
+    """Names with a shared prefix as one group: live_{queue,map} live_start ... reads as live_queue, live_map."""
+    groups = {}
+    for name in names:
+        groups.setdefault(name.split('_')[0] + '_' if '_' in name else name, []).append(name)
+    return ' '.join(f"{p}{{{','.join(n[len(p):] for n in ns)}}}" if len(ns) > 1 else ns[0]
+                    for p, ns in groups.items())
+
+
+def _head(start):
+    """The server instructions' head when a session starts with the core tools: how to reach the rest, and every
+    other op's name by shelf. It fits in HEAD_MAX, so a client that cuts the instructions still sees every name."""
+    shelves = {}
+    for name in OPS:
+        if name not in start:
+            shelves.setdefault(category_of(name), []).append(name)
+    return (f"ismail: a DAW you operate with text. Call guide first: it is the workflow (the full guide also follows "
+            f"these lines). Your tool list starts with {len(start)} of its {len(OPS)} ops. ops_find(need=...) finds "
+            "an op by what it does and adds the ones it lists to your tool list; ops_call(op, args) calls any op by "
+            "name. The other ops, by shelf (live_{queue,map} means live_queue, live_map):\n"
+            + '\n'.join(f"{c}: {_grouped(shelves[c])}" for c, _, _ in CATEGORIES if c in shelves) + '\n\n')
+
+
+def build(names=None, start=None):
+    """A server with these ops as its tools, in OPS order as given (None: every op). With start (op names), only
+    those are listed when a session begins; ops_find loads the others into the session as it lists them."""
+    names = list(OPS if names is None else names)
+    server = FastMCP('ismail', instructions=(_head(start) if start else '') + GUIDE, version=_version())
+    hidden = set() if start is None else set(names) - set(start)
+    for name in names:
+        fn = _finder(hidden) if name == 'ops_find' and hidden else _wrap(name, OPS[name])
+        server.tool(fn, name=name, annotations=ToolAnnotations(**tooldocs.hints(name)),
+                    tags={'more'} if name in hidden else None)
+    if hidden:
+        server.disable(tags={'more'})
     return server
 
 
@@ -145,11 +207,15 @@ def _setting(key, ap):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog='python -m ismail.mcp_server',
-                                 description='ismail MCP server (stdio). With no options it serves every op.')
+                                 description='ismail MCP server (stdio). With no options it serves every op, '
+                                             'starting each session with the core ones.')
     ap.add_argument('--roles', help=f"comma-separated roles whose shelves to serve: {', '.join(ROLES)} "
                                     '(setting mcp.roles)')
     ap.add_argument('--shelves', help=f"comma-separated shelves to serve: {', '.join(c[0] for c in CATEGORIES)} "
                                       '(setting mcp.shelves)')
+    ap.add_argument('--tools', choices=('core', 'all'),
+                    help='with no roles or shelves: start each session with the core tools (ops_find loads the rest '
+                         'as it finds them) or with all of them (setting mcp.tools, default core)')
     ap.add_argument('--max-tools', type=int, help='refuse to start when more tools than this would be served '
                                                   '(setting mcp.max_tools)')
     ap.add_argument('--list-roles', action='store_true', help="print each role's and shelf's tool count and exit")
@@ -165,7 +231,11 @@ def main(argv=None):
     except ValueError as e:
         ap.error(str(e))
     serve_only(names, how)
-    server = mcp if names is None else build(names)
+    tools = a.tools or _setting('mcp.tools', ap)
+    if names is None and tools == 'core':
+        server, how = build(start=CORE), f'{len(CORE)} at start, ops_find loads the rest'
+    else:
+        server = mcp if names is None else build(names)
     print(f'ismail MCP: serving {len(OPS) if names is None else len(names)} of {len(OPS)} tools ({how})',
           file=sys.stderr, flush=True)
     server.run(show_banner=False)
