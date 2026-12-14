@@ -347,12 +347,19 @@ def stage_preflight(port: int = None, say: bool = True, wait: float = 60, headle
     (stage_asset_install of a new scene.glb, answered by the page's reload), live_insert (stage_world update= and
     stage_set_load unload then load, each answered by the page), say (stage_say on the scratch page, a caption) and
     listen (a synthetic event, marked synthetic, goes round the inbox and stage_listen returns it). Each line is
-    PASS, BLOCKED (with the next step) or SKIPPED. While someone is in VR only the checks that change nothing they
-    see run, and the rest say SKIPPED. The verdict ("Preflight: pass." or "Preflight blocked: <first reason>.") is
-    shown on the stage: in VR the headset says it out loud; otherwise it is a caption on the open page, never
-    spoken on the computer. port= the stage server (default: the newest one serving a real scenes folder); say=False
-    keeps the verdict off the stage; wait= seconds the test page may take to load; headless=False opens no browser
-    (a page you opened on ?scene=_preflight is used)."""
+    PASS, BLOCKED (with the next step) or SKIPPED, with its seconds. While someone is in VR only the checks that
+    change nothing they see run, and the rest say SKIPPED. Replies a head line, a line per check and the verdict
+    ("Preflight: pass." or "Preflight blocked: <first reason>."), which is shown on the stage: in VR the headset
+    says it out loud; otherwise it is a caption on the open page, never spoken on the computer. Reach for it before
+    the person puts the headset on; stage_status and stage_presence only read the server's state.
+
+    Args:
+        port: the stage server's port; default the newest one serving a real scenes folder (not a hidden test copy).
+        say: True (default) shows the verdict on the stage; False keeps it off.
+        wait: seconds the test page may take to load (default 60).
+        headless: True (default) opens a headless, muted browser on the scratch scene; False opens none and uses
+            a page you opened on ?scene=_preflight.
+    """
     t_all = time.time()
     rows, state = [], {}
 

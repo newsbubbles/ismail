@@ -8,8 +8,6 @@ import pytest
 from ismail import tooldocs
 from ismail.api import OPS
 
-# ismail/stage is the VR Dev's (TEAM.md): its ops get their Args blocks from it, so they are counted, not held, here
-OWNED = sorted(n for n in OPS if '/stage/' not in inspect.getsourcefile(inspect.unwrap(OPS[n])).replace('\\', '/'))
 
 # the imperative verbs an op's description may open with; a new verb is added here, a noun or an article never is
 VERBS = set('''
@@ -38,7 +36,7 @@ def test_args_entries_name_real_arguments():
 
 
 def test_every_argument_is_described():
-    bad = [f'{n}.{a}' for n in OWNED for a, d in tooldocs.params(OPS[n]).items() if not d]
+    bad = [f'{n}.{a}' for n in OPS for a, d in tooldocs.params(OPS[n]).items() if not d]
     assert not bad, f'{len(bad)} arguments with no Args entry and no COMMON line: {bad[:40]}'
 
 
@@ -48,7 +46,7 @@ def test_argument_descriptions_stay_short():
 
 
 def test_descriptions_lead_with_a_verb():
-    bad = [f'{n}: {_first_word(n)!r}' for n in OWNED if _first_word(n) not in VERBS]
+    bad = [f'{n}: {_first_word(n)!r}' for n in OPS if _first_word(n) not in VERBS]
     assert not bad, f'{len(bad)} descriptions that do not open with what the op does: {bad[:40]}'
 
 
