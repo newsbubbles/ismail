@@ -100,6 +100,7 @@ def test_the_flag_and_the_setting_pick_the_start(monkeypatch):
     monkeypatch.setattr(M, 'build', lambda names=None, start=None: built.append((names, start)) or
                         type('Srv', (), {'run': lambda self, **kw: None})())
     monkeypatch.setattr(M.mcp, 'run', lambda **kw: built.append('all'))
+    monkeypatch.setattr(M, 'serve_only', lambda names, how: None)   # keeps ops_find's note out of later tests
     monkeypatch.setattr(M, '_setting', lambda key, ap: {'mcp.tools': 'core', 'mcp.max_tools': None}.get(key, []))
     M.main([])
     M.main(['--tools', 'all'])
