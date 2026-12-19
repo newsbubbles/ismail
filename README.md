@@ -15,6 +15,8 @@
 
 # ismail
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-newsbubbles-ismail-bf482e2a/badge.svg)](https://www.tensorblock.co/mcp/servers/github-newsbubbles-ismail-bf482e2a)
+
 **Not a DAW with an agent added on. ismail starts from what the agent lacks: it can't hear, so ismail reads the
 music to it as text, and you steer through screens it builds for you.**
 
